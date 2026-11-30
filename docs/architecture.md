@@ -30,9 +30,28 @@ collection, plus every task that has a planned day), shown at two zoom levels:
 the week view and the review place an item on a day, the day editor places it
 in a part of the day. Both read the same index (`planIdx()`, rebuilt after
 every write), so nothing is synchronised. Placing an item is logged silently
-in `plan_log`; moving it to another day or skipping it is logged and asks why.
+in `plan_log`; moving it to another day or skipping it is logged and asks why,
+with a list of reasons and a field for one of your own.
 The plan a week started with is frozen on that week's `periods` document, and
 the review compares against it. `docs/data-format.md` has the fields.
+
+Until that moment the plan is still being made (`planOpen()`): a week's plan
+is frozen when the review of the week before it is closed, and otherwise by
+itself once its Monday is over. What is shifted before that is planning: it
+is not logged and nobody asks why, and a move that was logged before the
+freeze does not count (`planCounts()`). A day shows an item as "moved away"
+only when the item left on that day or later; one that was re-planned ahead
+of its day is in the review's list of changes and nowhere else.
+
+**The day.** Every window shows a day in the same order: its focus, the
+plan, then the day's own log in the order it is filled in (rating, habits,
+recap, highlight, lowlight, drifts, memory), and sport and people last.
+
+**The month.** In a window of 700 px or more the calendar takes what is left
+of the window (`calRoom()`), and one month fills it: the weeks share the
+height, so no week is cut and no other month shows. A low window drops the
+lines of a day from the bottom up (container queries on the day's own height)
+instead of cutting them. The wheel turns the month, one at a time.
 
 **The phone.** In a window narrower than 700 px the same page is laid out
 for one hand, by one block at the end of the style sheet and by `isPhone()`
@@ -41,15 +60,14 @@ page of its own: the date is the only thing at the top, with the compass
 under it, one line that holds the focus of the day and opens into the week's
 intentions, the month's focus and the week so far. The plan is drawn as rows
 (`planRow`) instead of chips, the sections move to a bar at the bottom, and
-its middle button adds a task, a sport session or a note. The day's own log
-follows the plan in the order it is filled in: rating, habits, the journal
-(recap, highlight, lowlight, drifts, memory), then sport and people. The
+its middle button adds a task, a sport session or a note. The
 calendar shows one month, sized to the screen by `calFit()` so that it never
 scrolls, or one week. Touch stands in for the mouse: a row swiped right is
 done and swiped left moves to tomorrow; a sideways swipe anywhere else on a
 page leads to the page beside it in the bar (`pageGo`), while a swipe along
 a title moves in time (the day, the month or week, the period under
-review); the month swiped up or down turns to the next or the previous one;
+review), and a page turns with little: 40 px are enough, and a swipe may
+slant; the month swiped up or down turns to the next or the previous one;
 a sheet is hidden by a short pull anywhere on it once it is scrolled to its
 top; and a press that is held shows what hovering shows (a day's preview, a
 filter's tags, a habit's last weeks) and opens Settings from the date. One

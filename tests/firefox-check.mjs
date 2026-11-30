@@ -327,6 +327,20 @@ try {
   await ff.shot('firefox-2e-day-sheet');
   await ff.slide('#sheet .sheet', 0, 90);
   await ff.wait(`!document.querySelector('#sheet .sheet')`, 'a short pull in the middle of the sheet hides the day');
+  /* a page turns with little: a short swipe is enough, and so is a slanted one */
+  await ff.tap('.tabs [data-nav="tasks"]');
+  await ff.wait(`location.hash==='#tasks'&&document.querySelector('.panel .head')`, 'To-dos');
+  await sleep(350);
+  await ff.slide('.panel .head', -70, 52);
+  await ff.wait(`location.hash==='#review'&&document.querySelector('.rv-head h1')`, 'a slanted swipe leads from To-dos to Review');
+  await sleep(350);
+  await ff.tap('.tabs [data-nav="tasks"]');
+  await ff.wait(`location.hash==='#tasks'&&document.querySelector('.panel .head')`, 'To-dos again');
+  await sleep(350);
+  await ff.slide('.panel .head', -48, 0);
+  await ff.wait(`location.hash==='#review'&&document.querySelector('.rv-head h1')`, 'and so does a short one');
+  await ff.tap('.tabs [data-nav="calendar"]');
+  await ff.wait(`location.hash==='#calendar'&&document.querySelector('.mblock .cell.today')`, 'the calendar again');
   ff.check('swipe, quick add and hold by touch; pages, the month and the day sheet by swipe');
 
   /* lock, then unlock by drawing the pattern with a finger */
@@ -386,6 +400,15 @@ try {
   await ff.tap('[data-action="cal-prev"]');
   await ff.wait(`document.querySelectorAll('.mblock').length===1&&document.querySelectorAll('.mblock .cell.rated:not(.out)').length>=15`, 'the demo calendar is filled: one month at a time, last month with its ratings');
   ff.check('demo opens and every view renders');
+
+  /* a wide window in Gecko: one month fills the calendar and ends with the window; no week, day or line of a day is cut */
+  await ff.send('browsingContext.setViewport', {context: ff.context, viewport: {width: 1280, height: 760}});
+  await ff.wait(`document.querySelectorAll('.mblock').length===5&&document.querySelector('.side .editor')`, 'the wide layout: the months to scroll through and the day beside them');
+  await sleep(400);
+  const fit = await ff.eval(`(()=>{const cs=document.getElementById('calscroll').getBoundingClientRect(),b=[...document.querySelectorAll('.mblock')].filter(x=>{const r=x.getBoundingClientRect();return r.bottom>cs.top+1&&r.top<cs.bottom-1;});if(b.length!==1)return 'months in view: '+b.length;const r=b[0].getBoundingClientRect();if(Math.abs(r.top-cs.top)>1||Math.abs(r.bottom-cs.bottom)>1)return 'the month does not fill the calendar';if(cs.bottom>window.innerHeight)return 'the calendar ends below the window';if(document.documentElement.scrollHeight>window.innerHeight)return 'the page scrolls';const cut=[...b[0].querySelectorAll('.cell')].find(c=>{const q=c.getBoundingClientRect();return q.height<40||q.bottom>cs.bottom+.5||[...c.children].some(k=>k.offsetParent&&k.getBoundingClientRect().bottom>q.bottom-.5);});return cut?'cut: '+cut.dataset.date:'';})()`);
+  assert(fit === '', 'one whole month in a wide window: ' + fit);
+  await ff.shot('firefox-6-wide-month');
+  ff.check('a wide window shows one whole month');
   console.log('Firefox check passed.');
 } catch (err) {
   failed = true;

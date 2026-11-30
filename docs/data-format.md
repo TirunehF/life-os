@@ -276,10 +276,16 @@ shown as "not in the plan" in weeks that have a committed plan.
 | `from` | `{date, part}` or `null` | Where it was. |
 | `to` | `{date, part}` or `null` | Where it went. |
 | `timing` | string | `ahead` (changed before its day), `day` (on its day) or `after`. |
-| `reason` | string | What got in the way. Asked for `move` and `skip`, empty until answered; always empty for `place` and `restore`. The app offers a fixed list but stores any text. |
+| `reason` | string | What got in the way. Asked for `move` and `skip`, empty until answered; always empty for `place` and `restore`. Any text: the app offers a fixed list, the reasons typed in before, and a field for a new one. |
 | `at` | timestamp | When the change was made. |
 
 Entries are only ever added. Reordering inside a part is not logged.
+
+Nothing is logged while a week's plan is still being made, that is until the
+week before it is closed (`closedAt` on its `periods` document) or, without
+that, until its Monday is over. A `move` whose `at` is earlier than the
+`planAt` of its `week` was made before the plan was committed: the app leaves
+it out of the review and out of the days, and an importer should too.
 
 ### `settings`: one document, `main`
 

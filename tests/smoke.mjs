@@ -360,6 +360,16 @@ async function serverMode(browser) {
   assert(tasks.length === 1 && tasks[0].title === 'Smoke task' && tasks[0].plannedFor === today, 'task created on the server');
   assert(Object.keys(data.people_log).length === 1 && Object.values(data.people_log)[0].people === 'Smoke friend', 'people row created on the server');
   await page.shot('server-2-calendar');
+  /* the day reads from top to bottom: focus, plan, the day's own log, and only then sport and people; a past day too */
+  const dayOrder = `(()=>{const e=document.querySelector('.side .editor'),all=[...e.querySelectorAll('*')],o=['[data-field="focus"]','.pbands','.rating','textarea[data-field="recap"]','textarea[data-field="memory"]','.ebox[data-at$=":sport"]','.ebox[data-at$=":people"]'].map(q=>all.indexOf(e.querySelector(q)));return o.every((x,i)=>x>=0&&(!i||x>o[i-1]));})()`;
+  assert(await page.eval(dayOrder), 'today: focus, plan, rating and journal, then sport and people');
+  await page.click('.side [data-action="ed-prev"]');
+  await page.wait(`document.querySelector('.side .editor').dataset.date<${JSON.stringify(today)}`, 'the day before');
+  assert(await page.eval(dayOrder), 'a past day keeps the same order');
+  await sleep(350);                         // the day slides in
+  await page.click('.side [data-action="ed-next"]');
+  await page.wait(`document.querySelector('.side .editor').dataset.date===${JSON.stringify(today)}`, 'today again');
+  await sleep(350);
   page.check('create a day entry, a task and a people row');
 
   /* edit */
@@ -371,6 +381,19 @@ async function serverMode(browser) {
   assert(data.days[today].recap === 'Smoke test recap, edited', 'recap edited on the server');
   assert(Object.values(data.tasks)[0].status === 'done' && Object.values(data.tasks)[0].doneOn === today, 'task marked done on the server');
   page.check('edit the entry and the task');
+
+  /* A week's plan is still being made until the week before it is closed, at the latest until its Monday is over, and
+     what is shifted until then is not logged. Closing last week here makes this week's plan stand on every weekday. */
+  const weekClosed = `/^Week \\d+ is closed\\./.test(document.querySelector('#sheet .hint')?.textContent||'')`;
+  await page.click('[data-nav="review"]');
+  await page.click('[data-action="rv-kind"][data-k="week"]');
+  await page.click('[data-action="rv-prev"]');
+  await page.click('[data-action="rv-close"]');
+  await page.wait(weekClosed, 'last week closed');
+  await page.click('#sheet .acts [data-action="sheet-close"]');
+  await page.click('[data-action="rv-this"]');
+  await page.click('[data-nav="calendar"]');
+  await page.wait(`document.querySelector('.side .pbands')&&!document.querySelector('#sheet .sheet')`, 'the calendar again');
 
   /* the plan: a session is planned, placed in a part of the day, ticked into the sport log,
      and something else is moved to tomorrow, which asks why */
@@ -416,6 +439,76 @@ async function serverMode(browser) {
   await page.click('.side .plab');
   await page.wait(`!document.querySelector('.side .pmenu')`, 'a click elsewhere closes the menu');
   page.check('plan, place, tick, move with a reason, the item menu');
+
+  /* planning: next week is laid out in this week's review. Until that review is closed the plan is still being made:
+     shifting an item from day to day is not logged, asks nothing and leaves no trace. Once it stands, a move asks why,
+     takes a reason typed in and offers it again; re-planned ahead of its day, the item leaves no trace on that day. */
+  const plus = (iso, n) => { const [y, m, d] = iso.split('-').map(Number), t = new Date(y, m - 1, d + n); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+  const nextMon = plus(today, 7 - (new Date(...today.split('-').map((x, i) => i === 1 ? x - 1 : Number(x))).getDay() + 6) % 7);
+  const slot = (d, part) => `.pgrid7 .wb[data-drop="slot:${plus(nextMon, d)}:${part}"]`;
+  await page.saved();
+  const logsBefore = Object.keys((await page.api('api/data')).body.plan_log).length;
+  await page.click('[data-nav="review"]');
+  await page.wait(`document.querySelector(${JSON.stringify(slot(1, 'm'))})&&document.querySelector('[data-action="rv-close"]')`, 'this week\'s review, with next week to plan');
+  await page.click(`.ptray .pplus[data-at="w:${nextMon}"]`);
+  await page.click('.ptray .pin [data-action="plan-kind-pick"][data-v="event"]');
+  await page.type('.ptray .pin input', 'Plan ahead');
+  await page.press('Enter');
+  await page.press('Escape');
+  await page.wait(`document.querySelector('.ptray .pchip[draggable]')&&!document.querySelector('.ptray .pin')`, 'an item for sometime next week');
+  assert(await drag('.ptray .pchip[draggable]', slot(1, 'm')), 'drag onto Tuesday morning');
+  await page.wait(`document.querySelector(${JSON.stringify(slot(1, 'm') + ' .pchip')})`, 'placed on Tuesday');
+  assert(await drag(slot(1, 'm') + ' .pchip[draggable]', slot(3, 'a')), 'drag on to Thursday afternoon');
+  await page.wait(`document.querySelector(${JSON.stringify(slot(3, 'a') + ' .pchip')})`, 'shifted to Thursday');
+  await sleep(300);
+  assert(await page.eval(`!document.getElementById('why').classList.contains('show')&&!document.querySelector('.pgrid7 .pchip.ghost')`), 'shifting while planning asks nothing and leaves no trace');
+  await page.saved();
+  assert(Object.keys((await page.api('api/data')).body.plan_log).length === logsBefore, 'and nothing of it is logged');
+  await page.click('[data-action="rv-close"]');
+  await page.wait(weekClosed, 'this week closed, which commits the plan of the next');
+  await page.click('#sheet .acts [data-action="sheet-close"]');
+  await page.wait(`!document.querySelector('#sheet .sheet')&&document.querySelector('[data-action="rv-reopen"]')`, 'the review again');
+  assert(await drag(slot(3, 'a') + ' .pchip[draggable]', slot(4, 'e')), 'drag on to Friday evening');
+  await page.wait(`document.getElementById('why').classList.contains('show')`, 'once the plan stands, a move asks why');
+  await page.click('#why [data-action="plan-why-own"]');
+  await page.wait(`document.activeElement===document.querySelector('#why input')`, 'a field for a reason of your own');
+  await page.type('#why input', 'Dentist');
+  await page.click('.rv-head h1');
+  await sleep(200);
+  assert(await page.eval(`document.querySelector('#why.show input')?.value==='Dentist'`), 'the field and its text stay when something else is pressed');
+  await page.shot('server-2a-why-own');
+  await page.click('#why input');
+  await page.press('Enter');
+  await page.wait(`!document.getElementById('why').classList.contains('show')`, 'the typed reason taken');
+  assert(await page.eval(`!document.querySelector('.pgrid7 .pchip.ghost')`), 're-planned ahead of its day, the item leaves no trace on the day it left');
+  await page.click(slot(4, 'e') + ' .pchip .ptt');
+  await page.wait(`document.querySelector('#sheet .tpb[data-f="why"] .tag')?.textContent==='Dentist'&&!document.querySelector('select[data-change="plan-why-set"]')`, 'the reason as a tag in the history of the item');
+  await page.click('#sheet .tpb[data-f="why"]');
+  await page.wait(`document.querySelector('#sheet .tpw.on .pop .pt.on')?.textContent==='Dentist'&&document.querySelector('#sheet .tpw.on .pop input[data-enter="plan-why"]')`, 'pressed, it opens a small menu: the reasons, the typed one among them, and a field for another');
+  const inSheet = await page.eval(`(()=>{const sh=document.querySelector('#sheet .sheet'),a=sh.getBoundingClientRect(),b=sh.querySelector('.tpw.on .pop').getBoundingClientRect();return sh.scrollWidth<=sh.clientWidth+1&&b.left>=a.left&&b.right<=a.right&&b.top>=a.top&&b.bottom<=a.bottom+1?'':JSON.stringify({sw:sh.scrollWidth,cw:sh.clientWidth,sheet:[a.left,a.top,a.right,a.bottom].map(Math.round),menu:[b.left,b.top,b.right,b.bottom].map(Math.round),cls:sh.querySelector('.tpw.on .pop').className});})()`);
+  assert(inSheet === '', 'the menu lies inside the sheet, whole, and the sheet does not scroll sideways: ' + inSheet);
+  await page.shot('server-2b-reason-menu');
+  await page.click('#sheet .tpw.on .pop .pt[data-v="Weather"]');
+  await page.wait(`document.querySelector('#sheet .tpb[data-f="why"] .tag')?.textContent==='Weather'&&!document.querySelector('#sheet .pop')`, 'another reason chosen from the menu');
+  await page.click('#sheet .tpb[data-f="why"]');
+  await page.type('#sheet .tpw.on .pop input', 'Dentist again');
+  await page.press('Enter');
+  await page.wait(`document.querySelector('#sheet .tpb[data-f="why"] .tag')?.textContent==='Dentist again'&&!document.querySelector('#sheet .pop')`, 'or typed into the menu');
+  await page.press('Escape');
+  await page.wait(`!document.querySelector('#sheet .sheet')`, 'the item closed');
+  await page.click('.pdev .tpb[data-f="why"]');
+  await page.wait(`[...document.querySelectorAll('.pdev .tpw.on .pop .pt')].some(b=>b.dataset.v==='Dentist again')`, 'a reason typed once is offered again, here for what changed this week');
+  await page.shot('server-2c-what-changed');
+  await page.press('Escape');
+  await page.saved();
+  data = (await page.api('api/data')).body;
+  const ahead = Object.values(data.plan_log).filter(l => l.title === 'Plan ahead');
+  assert(ahead.length === 1 && ahead[0].kind === 'move' && ahead[0].timing === 'ahead' && ahead[0].reason === 'Dentist again' && ahead[0].from.date === plus(nextMon, 3) && ahead[0].to.date === plus(nextMon, 4), 'only the move made after the commit is in the log, with the typed reason: ' + JSON.stringify(ahead));
+  await page.click('[data-action="rv-reopen"]');
+  await page.saved();
+  await page.click('[data-nav="calendar"]');
+  await page.wait(`document.querySelector('.side .pbands')`, 'the calendar again');
+  page.check('planning is not logged; a later move asks why and takes a typed reason');
 
   /* the data survives a reload, and comes back from the server */
   await page.reload();
@@ -686,6 +779,30 @@ async function demoMode(browser) {
   await page.eval(`document.fonts.ready`);
   assert(await page.eval(`document.fonts.check('15px "Instrument Sans"')&&document.fonts.check('20px "Material Symbols Outlined"')`), 'fonts load under a sub-path');
   await page.shot('demo-1-calendar');
+  /* a wide window shows one month whole: it fills the calendar, the calendar ends with the window, no other month shows,
+     and no day or line of a day is cut, however low or tall the window is */
+  const monthFits = `(()=>{const cs=document.getElementById('calscroll').getBoundingClientRect(),b=[...document.querySelectorAll('.mblock')].filter(x=>{const r=x.getBoundingClientRect();return r.bottom>cs.top+1&&r.top<cs.bottom-1;});if(b.length!==1)return 'months in view: '+b.length;const r=b[0].getBoundingClientRect();if(Math.abs(r.top-cs.top)>1||Math.abs(r.bottom-cs.bottom)>1)return 'the month does not fill the calendar';if(cs.bottom>window.innerHeight)return 'the calendar ends below the window';if(document.documentElement.scrollHeight>window.innerHeight)return 'the page scrolls';const cut=[...b[0].querySelectorAll('.cell')].find(c=>{const q=c.getBoundingClientRect();return q.bottom>cs.bottom+.5||[...c.children].some(k=>k.offsetParent&&k.getBoundingClientRect().bottom>q.bottom-.5);});return cut?'cut: '+cut.dataset.date:'';})()`;
+  const sized = async (width, height) => { await page.cdp('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1, mobile: false}); await sleep(500); return page.eval(monthFits); };
+  let fit = await page.eval(monthFits);
+  assert(fit === '', 'one whole month in the calendar: ' + fit);
+  fit = await sized(1280, 560);
+  assert(fit === '', 'in a low window too: ' + fit);
+  assert(await page.eval(`[...document.querySelectorAll('.mblock .cell')].every(c=>c.querySelector('.c-top').getBoundingClientRect().height>=24)`), 'a low day still shows its number and rating');
+  await page.shot('demo-1c-month-low');
+  fit = await sized(1280, 1300);
+  assert(fit === '', 'and in a tall one: ' + fit);
+  const shownMonth = `(()=>{const cs=document.getElementById('calscroll').getBoundingClientRect();return [...document.querySelectorAll('.mblock')].find(x=>Math.abs(x.getBoundingClientRect().top-cs.top)<2)?.dataset.month||'';})()`;
+  const month0 = await page.eval(shownMonth);
+  const cal = await page.point('#calscroll');
+  await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: cal.x, y: cal.y, deltaX: 0, deltaY: 120});
+  await page.wait(`${shownMonth}>${JSON.stringify(month0)}`, 'one notch of the wheel shows the next month');
+  await sleep(400);
+  fit = await page.eval(monthFits);
+  assert(fit === '', 'whole again after the wheel: ' + fit);
+  await page.cdp('Emulation.clearDeviceMetricsOverride');
+  await sleep(500);
+  await page.click('[data-action="cal-today"]');
+  await page.wait(`document.querySelector('.mblock .cell.today')&&document.querySelector('[data-action="cal-today"]').hidden`, 'this month again');
   assert(await page.eval(`document.querySelectorAll('.side .pbands .pband').length===3&&document.querySelectorAll('.side .pchip').length>=2`), 'the day editor shows the plan in three parts of the day');
   assert(await page.eval(`[...document.querySelectorAll('.side .pband .pl')].every(e=>e.querySelector('.ms')&&e.textContent.trim()===e.querySelector('.ms').textContent.trim())`), 'the parts of the day are icons, with no word or status beside them');
   assert(await page.eval(`!document.querySelector('.mlabel')&&!document.querySelector('.calhead button[data-action="cal-mode"]')`), 'one month title, no separate mode button');
@@ -826,7 +943,14 @@ async function demoMode(browser) {
   assert(late >= 1, 'the demo has overdue to-dos');
   await page.finger('.tday .pband.due .pchip.rw[data-sw]', {dx: -140});
   await page.wait(`document.getElementById('why').classList.contains('show')&&document.querySelectorAll('.tday .pband.due .tag.late').length===${late - 1}`, 'a to-do swiped left moves to tomorrow, and the page asks why');
-  await page.tap('#why [data-v="Tired"]');
+  await page.tap('#why [data-action="plan-why-own"]');
+  await page.wait(`document.activeElement===document.querySelector('#why.own input')`, 'on a phone too the question takes a reason of your own');
+  await page.type('#why input', 'Rain check');
+  await page.tap('.tday .plab');
+  await sleep(200);
+  assert(await page.eval(`(()=>{const w=document.getElementById('why'),r=w.getBoundingClientRect();return w.querySelector('input')?.value==='Rain check'&&r.left>=0&&r.right<=window.innerWidth&&r.bottom<=document.getElementById('tabs').getBoundingClientRect().top;})()`), 'the field stays with its text when something else is pressed, above the bar and inside the screen');
+  await page.shot('demo-5g-phone-why-own');
+  await page.tap('#why [data-action="plan-why-ok"]');
   await page.wait(`!document.getElementById('why').classList.contains('show')`, 'the reason taken');
   const habit = await page.eval(`document.querySelector('.tday .hb').getAttribute('aria-pressed')`);
   await page.hold('.tday .hb');
@@ -893,6 +1017,12 @@ async function demoMode(browser) {
   await sleep(350);
   await page.finger('.rvh', {dx: 130});
   await page.wait(`location.hash==='#tasks'&&document.querySelector('.panel .head')`, 'a swipe to the right leads back to To-dos');
+  await sleep(350);
+  await page.finger('.panel .head', {dx: -46, hold: 400});
+  await page.wait(`location.hash==='#review'`, 'a short swipe is enough to turn the page, however slow');
+  await sleep(350);
+  await page.finger('.rvh', {dx: 64, dy: 48});
+  await page.wait(`location.hash==='#tasks'&&document.querySelector('.panel .head')`, 'and a slanted one turns it too');
   await sleep(350);
   await page.finger('.panel .head', {dx: 130});
   await page.wait(`location.hash==='#calendar'&&document.querySelector('.mblock .cell.today')`, 'and on to the calendar');
