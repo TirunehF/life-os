@@ -528,6 +528,17 @@ async function serverMode(browser) {
   await page.wait(`[...document.querySelectorAll('.side .pchip .ptt')].some(e=>e.textContent==='Added on the phone')`, 'the task written by another device');
   page.check('refresh on becoming visible');
 
+  /* three priorities: a to-do still marked urgent from before sits under High */
+  await page.eval(`fetch('api/data/tasks/t_urgent',{method:'PUT',headers:{'X-LifeOS':'1','Content-Type':'application/json'},body:JSON.stringify({id:'t_urgent',title:'Marked urgent long ago',description:'',status:'todo',priority:'urgent',area:'',plannedFor:null,doneOn:null,subtasks:[],createdAt:Date.now()})}).then(r=>r.status)`);
+  await page.visibility('hidden');
+  await page.visibility('visible');
+  await page.click('[data-nav="tasks"]');
+  await page.click('[data-action="task-view"][data-v="priority"]');
+  await page.wait(`[...document.querySelectorAll('.kcol[data-drop="prio:high"] .kcard')].some(e=>e.textContent.includes('Marked urgent long ago'))&&!document.querySelector('.kcol[data-drop="prio:urgent"]')`, 'a to-do marked urgent shows under High, and there is no Urgent column');
+  await page.click('[data-nav="calendar"]');
+  await page.wait(`document.querySelector('.side .editor')`, 'the calendar again');
+  page.check('an older urgent to-do counts as high');
+
   /* delete */
   await page.click('.side [data-action="ppl-del"]');
   await page.eval(`[...document.querySelectorAll('.side .pchip .ptt')].find(e=>e.textContent.includes('Smoke task')).click()`);
@@ -784,11 +795,19 @@ async function demoMode(browser) {
   await page.eval(`document.fonts.ready`);
   assert(await page.eval(`document.fonts.check('15px "Instrument Sans"')&&document.fonts.check('20px "Material Symbols Outlined"')`), 'fonts load under a sub-path');
   await page.shot('demo-1-calendar');
-  /* the day's Tasks row binds a new to-do to the day, without a part of it, beside its unplaced items and routines */
-  await page.type('.side .ptasks .tadd', 'Smoke day task');
-  await page.press('Enter');
-  await page.wait(`[...document.querySelectorAll('.side .ptasks .pchip .ptt')].some(e=>e.textContent==='Smoke day task')&&document.activeElement===document.querySelector('.side .ptasks .tadd')`, 'a task added in the Tasks row stays in it, and the field stays ready');
-  await page.eval(`document.activeElement.blur()`);
+  /* the day's Tasks row: + Add opens a new to-do bound to the day in full, as on the board; one left without a title is dropped */
+  const dayChips = `document.querySelectorAll('.side .ptasks .pchip').length`;
+  const chips0 = await page.eval(dayChips);
+  const sheetTitle = '#sheet input[data-field="title"][data-scope="task"]';
+  await page.click('.side .ptasks .tadd');
+  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(sheetTitle)})`, '+ Add in the Tasks row opens a new to-do in full, the title ready');
+  await page.cdp('Input.insertText', {text: 'Smoke day task'});
+  await page.click('#sheet [data-action="sheet-close"]');
+  await page.wait(`!document.querySelector('#sheet .sheet')&&[...document.querySelectorAll('.side .ptasks .pchip .ptt')].some(e=>e.textContent==='Smoke day task')`, 'the new to-do sits in the day’s Tasks row');
+  await page.click('.side .ptasks .tadd');
+  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(sheetTitle)})`, 'another new to-do opened');
+  await page.click('#sheet [data-action="sheet-close"]');
+  await page.wait(`!document.querySelector('#sheet .sheet')&&${dayChips}===${chips0 + 1}`, 'a new to-do closed without a title is dropped');
   page.check('the day’s Tasks row takes a new task for the day');
   /* a session asks for the sport and the note at once, and the sport list leads ran, running and jog to one sport */
   const acts0 = await page.eval(`document.querySelectorAll('.side [data-change="act-sport"]').length`);
@@ -843,6 +862,19 @@ async function demoMode(browser) {
   await page.wait(`document.querySelector('.mblock .cell.today')&&document.querySelector('[data-action="cal-today"]').hidden`, 'this month again');
   assert(await page.eval(`document.querySelectorAll('.side .pbands .pband').length===3&&document.querySelectorAll('.side .pchip').length>=2`), 'the day editor shows the plan in three parts of the day');
   assert(await page.eval(`[...document.querySelectorAll('.side .pband .pl')].every(e=>e.querySelector('.ms')&&e.textContent.trim()===e.querySelector('.ms').textContent.trim())`), 'the parts of the day are icons, with no word or status beside them');
+  /* on the day beside the calendar a sideways swipe of the wheel turns the day; up and down only scroll it */
+  const sideDay = `document.querySelector('.side .editor').dataset.date`;
+  const day0 = await page.eval(sideDay);
+  const side = await page.point('.side .editor');
+  await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: side.x, y: side.y, deltaX: 0, deltaY: 40});
+  await sleep(350);
+  assert(await page.eval(sideDay) === day0, 'scrolling the day up or down keeps the day');
+  await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: side.x, y: side.y, deltaX: 8, deltaY: 0});
+  await page.wait(`${sideDay}>${JSON.stringify(day0)}`, 'a sideways swipe on the day turns to the next day');
+  await sleep(350);
+  await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: side.x, y: side.y, deltaX: -8, deltaY: 0});
+  await page.wait(`${sideDay}===${JSON.stringify(day0)}`, 'and back');
+  await sleep(350);
   assert(await page.eval(`!document.querySelector('.mlabel')&&!document.querySelector('.calhead button[data-action="cal-mode"]')`), 'one month title, no separate mode button');
   assert(await page.eval(`(()=>{const a=document.querySelector('.calhead .cal-nav').getBoundingClientRect(),b=document.querySelector('.calhead .tools').getBoundingClientRect();return Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<8;})()`), 'the month title and the filters share one row');
   await page.click('.cal-title');
@@ -882,7 +914,7 @@ async function demoMode(browser) {
   await page.wait(`document.querySelector('.rvmonth')`, 'the month review');
   await page.shot('demo-3-review-month');
   await page.click('[data-nav="tasks"]');
-  await page.wait(`document.querySelector('.seg3 [data-v="priority"].on')&&document.querySelector('.kcard')&&!document.getElementById('task-new')&&document.querySelectorAll('.kadd').length===5`, 'the to-dos open on the priority board, each column with its own add field and none on top');
+  await page.wait(`document.querySelector('.seg3 [data-v="priority"].on')&&document.querySelector('.kcard')&&!document.getElementById('task-new')&&document.querySelectorAll('.kan .kcol').length===4&&document.querySelectorAll('.kan .kadd').length===4`, 'the to-dos open on the priority board, four columns (none, low, medium, high), each with its own add field and none on top');
   await page.click('[data-action="task-view"][data-v="list"]');
   await page.wait(`document.querySelectorAll('.trk').length>=8`, 'the task list');
   await page.click('.tgroup .trk:not(.sub)');

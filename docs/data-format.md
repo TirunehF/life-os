@@ -189,7 +189,7 @@ Several documents per day are fine.
 | `title` | string | |
 | `description` | text | Notes. |
 | `status` | string | `todo`, `progress`, `waiting`, `paused`, `stuck` or `done`. |
-| `priority` | string | `none`, `low`, `medium`, `high` or `urgent`. |
+| `priority` | string | `none`, `low`, `medium` or `high`. An older `urgent` is read as `high`. |
 | `area` | string | The `name` of an entry in `settings.main.areas`, or `""`. |
 | `plannedFor` | date or `null` | The day the task is planned for. |
 | `doneOn` | date or `null` | The day it was done. Set it exactly when `status` is `done`. |
