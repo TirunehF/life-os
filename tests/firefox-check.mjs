@@ -277,8 +277,10 @@ try {
   const swim = await ff.eval(`fetch('api/data',{cache:'no-store'}).then(r=>r.json()).then(d=>Object.values(d.plan).find(x=>x.title==='Swimming'))`);
   assert(swim && swim.kind === 'sport' && swim.date === today && swim.part === 'e', 'the planned session reached the server: ' + JSON.stringify(swim));
   await ff.tap('.tday .ebox[data-at$=":people"] .ebh');
-  await ff.type('.tday input[data-enter="ent-add"][data-k="people"]', 'Ana');
-  await ff.wait(`document.activeElement===document.querySelector('.tday input[data-scope="ppl"][data-field="activity"]')`, 'the people row added at once');
+  await ff.type('.tday input[data-enter="ent-who"]', 'Ana');
+  await ff.wait(`document.activeElement===document.querySelector('.tday input[data-enter="ent-pnote"]')`, 'who, then what you did');
+  await ff.type('.tday input[data-enter="ent-pnote"]', 'Lunch');
+  await ff.wait(`document.querySelector('.tday input[data-scope="ppl"][data-field="activity"]')?.value==='Lunch'`, 'the people row added with who and what');
   ff.check('plan an item in a part of the day and move it from its menu, add people');
 
   /* gestures in Gecko: a row swiped right is done, quick add from the bar, the date held opens Settings */
