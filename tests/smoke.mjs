@@ -346,7 +346,8 @@ async function serverMode(browser) {
   await page.click('.side .rb[data-n="4"]');
   await page.type('.side textarea[data-field="recap"]', 'Smoke test recap');
   await page.click(`.side .pband[data-drop="slot:${today}:m"] .pplus`);
-  await page.type('.side .pin input', 'Smoke task');
+  await page.wait(`document.activeElement?.matches('.side .pin .ntodo .kcard.open .tte')`, 'the + of the morning opens a new to-do card in place, the title ready');
+  await page.cdp('Input.insertText', {text: 'Smoke task'});
   await page.press('Enter');
   assert(await page.eval(`!document.querySelector('.side .padd')`), 'the day has no separate add row');
   await page.click('.side .ebox[data-at$=":people"] .ebh');
@@ -666,10 +667,12 @@ async function serverMode(browser) {
   await page.saved();
   page.check('font picker loads local fonts only');
 
-  /* what is typed into an add field but not added yet is kept while the app is open */
+  /* what is typed into an add field but not added yet is kept while the app is open (a task there is a to-do card at once, so an event) */
   const security = () => page.wait(`[...document.querySelectorAll('.sec h2')].some(h=>h.textContent==='Security')`, 'Settings');
   await page.click('[data-nav="calendar"]');
   await page.click(`.side .pband[data-drop="slot:${today}:m"] .pplus`);
+  await page.click('.side .pin [data-action="plan-kind-pick"][data-v="event"]');
+  await page.wait(`document.querySelector('.side .pin input[data-enter="plan-add"][data-kind="event"]')&&!document.querySelector('.side .pin .ntodo')`, 'the field takes an event, and the empty to-do card is gone');
   await page.type('.side .pin input', 'A draft that is not added');
   await page.click('#gear');
   await security();
@@ -795,19 +798,21 @@ async function demoMode(browser) {
   await page.eval(`document.fonts.ready`);
   assert(await page.eval(`document.fonts.check('15px "Instrument Sans"')&&document.fonts.check('20px "Material Symbols Outlined"')`), 'fonts load under a sub-path');
   await page.shot('demo-1-calendar');
-  /* the day's Tasks row: + Add opens a new to-do bound to the day in full, as on the board; one left without a title is dropped */
+  /* the day's Tasks row: + Add opens the new to-do card in place, as on the board; one closed without a title is dropped */
   const dayChips = `document.querySelectorAll('.side .ptasks .pchip').length`;
   const chips0 = await page.eval(dayChips);
-  const sheetTitle = '#sheet input[data-field="title"][data-scope="task"]';
+  const dayCard = '.side .ptasks .ntodo .kcard.open .tte';
   await page.click('.side .ptasks .tadd');
-  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(sheetTitle)})`, '+ Add in the Tasks row opens a new to-do in full, the title ready');
+  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(dayCard)})&&!document.querySelector('#sheet .sheet')`, '+ Add in the Tasks row opens a new to-do card in place, the title ready');
   await page.cdp('Input.insertText', {text: 'Smoke day task'});
-  await page.click('#sheet [data-action="sheet-close"]');
-  await page.wait(`!document.querySelector('#sheet .sheet')&&[...document.querySelectorAll('.side .ptasks .pchip .ptt')].some(e=>e.textContent==='Smoke day task')`, 'the new to-do sits in the day’s Tasks row');
+  await page.press('Escape');               // the first Escape leaves the title, the second closes the card
+  await page.press('Escape');
+  await page.wait(`!document.querySelector('.side .ptasks .ntodo')&&[...document.querySelectorAll('.side .ptasks .pchip .ptt')].some(e=>e.textContent==='Smoke day task')`, 'Escape closes the card, and the new to-do sits in the day’s Tasks row');
   await page.click('.side .ptasks .tadd');
-  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(sheetTitle)})`, 'another new to-do opened');
-  await page.click('#sheet [data-action="sheet-close"]');
-  await page.wait(`!document.querySelector('#sheet .sheet')&&${dayChips}===${chips0 + 1}`, 'a new to-do closed without a title is dropped');
+  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(dayCard)})`, 'another new to-do card');
+  await page.press('Escape');
+  await page.press('Escape');
+  await page.wait(`!document.querySelector('.side .ptasks .ntodo')&&${dayChips}===${chips0 + 1}`, 'a new to-do closed without a title is dropped');
   page.check('the day’s Tasks row takes a new task for the day');
   /* a session asks for the sport and the note at once, and the sport list leads ran, running and jog to one sport */
   const acts0 = await page.eval(`document.querySelectorAll('.side [data-change="act-sport"]').length`);
@@ -842,10 +847,12 @@ async function demoMode(browser) {
   const shownMonth = `(()=>{const cs=document.getElementById('calscroll').getBoundingClientRect();return [...document.querySelectorAll('.mblock')].find(x=>Math.abs(x.getBoundingClientRect().top-cs.top)<2)?.dataset.month||'';})()`;
   const month0 = await page.eval(shownMonth);
   const cal = await page.point('#calscroll');
+  const [y0, m0] = month0.split('-').map(Number), month1 = m0 === 12 ? `${y0 + 1}-01` : `${y0}-${String(m0 + 1).padStart(2, '0')}`;
+  /* one swipe: its start, then the glide straight after it, with no pause a trackpad would not make */
   await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: cal.x, y: cal.y, deltaX: 0, deltaY: 8});
-  await page.wait(`${shownMonth}>${JSON.stringify(month0)}`, 'the very start of a scroll down shows the next month');
-  const month1 = await page.eval(shownMonth);
-  for (let i = 0; i < 6; i++) { await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: cal.x, y: cal.y, deltaX: 0, deltaY: 6 - i}); await sleep(30); }
+  for (let i = 0; i < 6; i++) { await sleep(30); await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: cal.x, y: cal.y, deltaX: 0, deltaY: 6 - i}); }
+  await page.wait(`${shownMonth}===${JSON.stringify(month1)}`, 'the very start of a scroll down shows the next month');
+  await sleep(350);
   assert(await page.eval(shownMonth) === month1, 'the glide after it does not run on through the months');
   await sleep(350);
   await page.cdp('Input.dispatchMouseEvent', {type: 'mouseWheel', x: cal.x, y: cal.y, deltaX: -8, deltaY: 0});
@@ -882,10 +889,11 @@ async function demoMode(browser) {
   const bandTops = sel => `(()=>{const b=[...document.querySelectorAll('.wblock')].find(x=>x.getBoundingClientRect().left>=0&&x.getBoundingClientRect().left<200);return [0,1,2].every(i=>new Set([...b.querySelectorAll('${sel}')].map(w=>Math.round(w.querySelectorAll('.wb')[i].getBoundingClientRect().top))).size===1);})()`;
   assert(await page.eval(bandTops('.wcard')), 'each part of the day starts at the same height across the week');
   await page.eval(`[...document.querySelectorAll('.wblock')].find(x=>x.getBoundingClientRect().left>=0&&x.getBoundingClientRect().left<200).querySelector('.ptray .lbl').click()`);
-  await page.wait(`document.activeElement&&document.activeElement.matches('.ptray .pin input[data-week]')`, 'typing straight into sometime this week');
-  await page.type('.ptray .pin input[data-week]', 'Repot the plants');
-  await page.press('Enter');
-  await page.wait(`[...document.querySelectorAll('.ptray .pchip .ptt')].some(e=>e.textContent==='Repot the plants')`, 'the task floating in the week');
+  await page.wait(`document.activeElement&&document.activeElement.matches('.ptray .pin .ntodo .kcard.open .tte')`, 'a new to-do card for sometime this week, the title ready');
+  await page.cdp('Input.insertText', {text: 'Repot the plants'});
+  await page.press('Escape');
+  await page.press('Escape');
+  await page.wait(`!document.querySelector('.ptray .ntodo')&&[...document.querySelectorAll('.ptray .pchip .ptt')].some(e=>e.textContent==='Repot the plants')`, 'the task floating in the week');
   await page.shot('demo-1b-week');
   await page.click('.cal-title');
   await page.wait(`document.querySelector('.mblock')`, 'the month view again');
@@ -904,9 +912,11 @@ async function demoMode(browser) {
   await page.wait(`document.querySelectorAll('.pgrid7 .pday').length===7&&document.querySelector('.rvbox .ptray .pplus')&&!document.querySelector('.rvbox .ptray select')`, 'the plan for next week in this week’s review, with nothing but a faint plus to add');
   assert(await page.eval(`[0,1,2,3].every(i=>new Set([...document.querySelectorAll('.pgrid7 .pday')].map(d=>Math.round(d.querySelectorAll('.wb')[i].getBoundingClientRect().top))).size===1)`), 'next week’s parts of the day line up across the days');
   await page.click('.rvbox .ptray .pplus');
-  await page.wait(`document.activeElement&&document.activeElement.matches('.rvbox .ptray .pin input[data-week]')`, 'adding to next week in place');
+  await page.wait(`document.activeElement&&document.activeElement.matches('.rvbox .ptray .pin .ntodo .kcard.open .tte')`, 'adding to next week in place, a new to-do card');
   await page.shot('demo-2b-review-plan');
   await page.press('Escape');
+  await page.press('Escape');
+  await page.wait(`!document.querySelector('.rvbox .ntodo')`, 'the empty card closed');
   await page.click('[data-action="rv-prev"]');
   await page.wait(`/Closed/.test(document.querySelector('.rv-head').textContent)`, 'last week again');
   await page.shot('demo-2-review-week');
@@ -955,9 +965,14 @@ async function demoMode(browser) {
   page.check('review, tasks and settings views');
 
   /* changes work but are not saved */
-  await page.type('#task-new', 'A change that is not kept').catch(async () => { await page.click('[data-nav="tasks"]'); await page.type('#task-new', 'A change that is not kept'); });
-  await page.press('Enter');
-  await page.wait(`[...document.querySelectorAll('.tte')].some(e=>e.textContent==='A change that is not kept')`, 'the new task');
+  await page.click('[data-nav="tasks"]');
+  await page.click('[data-action="task-view"][data-v="list"]');
+  await page.click('.ladd');
+  await page.wait(`document.activeElement?.matches('.tpanel .ntodo .kcard.open .tte')&&!document.getElementById('task-new')`, 'the list’s + Add opens a new to-do card on top, the title ready');
+  await page.cdp('Input.insertText', {text: 'A change that is not kept'});
+  await page.press('Escape');
+  await page.press('Escape');
+  await page.wait(`!document.querySelector('.ntodo')&&[...document.querySelectorAll('.tte')].some(e=>e.textContent==='A change that is not kept')`, 'the new task');
   await page.click('#gear');
   await page.click('.schema details > summary');
   await page.click('[data-action="export-all"]');
@@ -1070,6 +1085,7 @@ async function demoMode(browser) {
   await page.cdp('Input.insertText', {text: 'A note from the smoke test'});
   await page.press('Enter');
   await page.wait(`document.querySelector('.tday textarea[data-field="recap"]').value.endsWith('A note from the smoke test')`, 'the note joined today’s recap');
+  await sleep(350);                         // the panel is still sliding up; a finger on a moving button misses it
   await page.tap('#quick [data-action="quick-close"]');
   await page.wait(`!document.querySelector('#quick .qa')`, 'quick add closed');
   await sleep(400);

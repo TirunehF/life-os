@@ -241,7 +241,7 @@ within a day in a part of it or in none.
 |-------|------|---------|
 | `id` | string | Required. |
 | `kind` | string | `sport`, `people`, `task`, `event` or `routine`. A routine chore only helps to order a day: it never appears in the week view, a review or the log. |
-| `title` | string | For `sport` the `name` of a sport. For `task` a copy of the task's title; the app shows the task's own. |
+| `title` | string | For `sport` the `name` of a sport. For `task` a copy of the task's title when the row was made, and empty when the to-do was started from the plan; the app always shows the task's own. |
 | `ref` | string or `null` | For `task` the `id` of the task, otherwise `null`. |
 | `week` | date | The Monday of the week the item belongs to. Required, also when `date` is set. |
 | `date` | date or `null` | The day. `null` means "sometime this week". |
