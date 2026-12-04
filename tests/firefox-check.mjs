@@ -295,6 +295,7 @@ try {
   await sleep(400);
   await ff.tap('.tabs .fab');
   await ff.wait(`document.activeElement&&document.activeElement.matches('#quick input')`, 'quick add with the cursor in it');
+  await sleep(350);                         // the panel slides up; a finger can only press what is on the screen
   await ff.type('#quick input', 'From quick add');
   await ff.wait(`document.getElementById('toast').textContent==='Added to To-dos'`, 'the task added');
   await saved();

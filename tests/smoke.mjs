@@ -902,6 +902,7 @@ async function demoMode(browser) {
   await page.wait(`document.querySelector('.kcard.open + .tdet.card')&&!document.querySelector('#sheet .sheet')`, 'a card opens in place in its column');
   await page.shot('demo-4b-tasks-columns');
   await page.click('.kadd[data-k="status:waiting"]');
+  await sleep(150);                         // another to-do was open: nothing drawn after the press may take the cursor away
   await page.wait(`document.activeElement?.matches('.kcol[data-drop="status:waiting"] .kcard.open .tte')&&!!document.querySelector('.kcol[data-drop="status:waiting"] .kcard.open + .tdet.card')`, '+ Add opens a new to-do in full in its column, the title ready');
   await page.cdp('Input.insertText', {text: 'Smoke waiting task'});
   await page.click('h1');
@@ -909,6 +910,8 @@ async function demoMode(browser) {
   const cards0 = await page.eval(`document.querySelectorAll('.kcard').length`);
   await page.click('.kadd[data-k="status:paused"]');
   await page.wait(`document.querySelectorAll('.kcard').length===${cards0 + 1}`, 'another new to-do opened');
+  await page.click('.kadd[data-k="status:stuck"]');
+  await page.wait(`document.querySelectorAll('.kcard').length===${cards0 + 1}&&!!document.querySelector('.kcol[data-drop="status:stuck"] .kcard.open')`, '+ Add in another column drops the new to-do still without a title');
   await page.click('h1');
   await page.wait(`document.querySelectorAll('.kcard').length===${cards0}`, 'a new to-do left without a title is dropped');
   await page.eval(`document.activeElement.blur()`);
@@ -993,10 +996,11 @@ async function demoMode(browser) {
   const doneRows = await page.eval(`document.querySelectorAll('${noon} .pchip.rw.done').length`);
   await page.finger(noon + ' .pchip.rw[data-sw]', {dx: 140});
   await page.wait(`document.querySelectorAll('${noon} .pchip.rw.done').length===${doneRows + 1}&&document.querySelector('.tabs .on')?.dataset.nav==='today'`, 'a row swiped right is done, and the page stays');
-  const late = await page.eval(`document.querySelectorAll('.tday .pband.due .tag.late').length`);
+  const overdue = `+(document.querySelector('.tday .pband.due .pmeta')?.textContent.match(/(\\d+) overdue/)||[0,0])[1]`;  // the band shows four rows; its count holds them all
+  const late = await page.eval(overdue);
   assert(late >= 1, 'the demo has overdue to-dos');
   await page.finger('.tday .pband.due .pchip.rw[data-sw]', {dx: -140});
-  await page.wait(`document.getElementById('why').classList.contains('show')&&document.querySelectorAll('.tday .pband.due .tag.late').length===${late - 1}`, 'a to-do swiped left moves to tomorrow, and the page asks why');
+  await page.wait(`document.getElementById('why').classList.contains('show')&&${overdue}===${late - 1}`, 'a to-do swiped left moves to tomorrow, and the page asks why');
   await page.tap('#why [data-action="plan-why-own"]');
   await page.wait(`document.activeElement===document.querySelector('#why.own input')`, 'on a phone too the question takes a reason of your own');
   await page.type('#why input', 'Rain check');
