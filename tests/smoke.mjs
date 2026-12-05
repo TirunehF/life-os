@@ -996,7 +996,26 @@ async function demoMode(browser) {
   await page.press('Escape');
   await page.press('Escape');
   await page.wait(`!document.querySelector('.side .ptasks .ntodo')&&${dayChips}===${chips0 + 1}`, 'a new to-do closed without a title is dropped');
-  page.check('the day’s Tasks row takes a new task for the day');
+  /* the to-dos of the day are put in sequence the same way as the items in a part of it: the one that is dragged
+     takes its place while it is held, and stays there */
+  await page.click('.side .ptasks .tadd');
+  await page.wait(`document.activeElement===document.querySelector(${JSON.stringify(dayCard)})`, 'a card for a second to-do');
+  await page.cdp('Input.insertText', {text: 'Smoke day task two'});
+  await page.press('Escape');
+  await page.press('Escape');
+  const rowNames = `[...document.querySelectorAll('.side .ptasks .pchip[draggable] .ptt')].map(e=>e.textContent)`;
+  await page.wait(`!document.querySelector('.side .ptasks .ntodo')&&${rowNames}.includes('Smoke day task two')`, 'a second to-do in the Tasks row');
+  const rowChip = (title, edge) => page.eval(`(()=>{const c=[...document.querySelectorAll('.side .ptasks .pchip[draggable]')].find(c=>c.querySelector('.ptt').textContent===${JSON.stringify(title)}),r=c.getBoundingClientRect(),t=c.querySelector('.ptt').getBoundingClientRect();return ${edge === 'grip' ? '{x:t.left+t.width/2,y:t.top+t.height/2}' : edge === 'left' ? '{x:r.left+5,y:r.top+r.height/2}' : '{x:r.right-5,y:r.top+r.height/2}'};})()`);
+  const row0 = await page.eval(rowNames);
+  assert(row0.length >= 2 && row0[row0.length - 1] === 'Smoke day task two', 'the new to-do is the last of the row: ' + row0.join(' | '));
+  const rowFront = ['Smoke day task two', ...row0.slice(0, -1)].join(' | ');
+  let rowHeld = await page.drag(await rowChip('Smoke day task two', 'grip'), [await rowChip(row0[0], 'left')], `${rowNames}.join(' | ')`);
+  assert(rowHeld === rowFront, 'held over the front of the first to-do, it shows before it: ' + rowHeld);
+  await page.wait(`${rowNames}.join(' | ')===${JSON.stringify(rowFront)}&&!document.querySelector('.pchip.drg')`, 'and lands there');
+  rowHeld = await page.drag(await rowChip('Smoke day task two', 'grip'), [await rowChip(row0[row0.length - 2], 'right')], `${rowNames}.join(' | ')`);
+  assert(rowHeld === row0.join(' | '), 'held behind the last to-do, it shows there: ' + rowHeld);
+  await page.wait(`${rowNames}.join(' | ')===${JSON.stringify(row0.join(' | '))}&&!document.querySelector('.pchip.drg')`, 'and lands there');
+  page.check('the day’s Tasks row takes a new task for the day, and a to-do is dragged into its place');
   /* a session asks for the sport and the note at once, and the sport list leads ran, running and jog to one sport */
   const acts0 = await page.eval(`document.querySelectorAll('.side [data-change="act-sport"]').length`);
   await page.click('.side .ebox[data-at$=":sport"] .ebh');
