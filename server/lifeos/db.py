@@ -11,7 +11,7 @@ import sqlite3
 
 COLLECTIONS = (
     "days", "habits", "habit_log", "sports", "activities",
-    "people_log", "tasks", "periods", "plan", "plan_log", "settings",
+    "people_log", "tasks", "periods", "plan", "plan_log", "goals", "settings",
 )
 ID_RE = re.compile(r"^[A-Za-z0-9_\-.~:@+]+$")
 MAX_ID_LEN = 200
@@ -94,6 +94,12 @@ _VIEWS = {
         ("id", "id"), ("plan_id", "$.planId"), ("title", "$.title"), ("week", "$.week"), ("kind", "$.kind"),
         ("from_date", "$.from.date"), ("from_part", "$.from.part"), ("to_date", "$.to.date"), ("to_part", "$.to.part"),
         ("timing", "$.timing"), ("reason", "$.reason"), ("at", "$.at"),
+    ]),
+    "v_goals": ("goals", [
+        ("id", "id"), ("kind", "$.kind"), ("title", "$.title"), ("parent", "$.parent"), ("color", "$.color"),
+        ("icon", "$.icon"), ("why", "$.why"), ("notes", "$.notes"), ("links", "$.links"),
+        ("x", "$.x"), ("y", "$.y"), ("sort_order", "$.order"),
+        ("created_at", "$.createdAt"), ("updated_at", "$.updatedAt"),
     ]),
     "v_settings": ("settings", [
         ("id", "id"), ("sport_types", "$.sportTypes"), ("areas", "$.areas"), ("theme", "$.theme"),

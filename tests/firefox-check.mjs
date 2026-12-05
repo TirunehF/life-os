@@ -346,6 +346,26 @@ try {
   await ff.wait(`location.hash==='#calendar'&&document.querySelector('.mblock .cell.today')`, 'the calendar again');
   ff.check('swipe, quick add and hold by touch; pages, the month and the day sheet by swipe');
 
+  /* the map on a phone is its list, reached by its address: a row is added in place and typed by touch */
+  await ff.eval(`location.hash='#map'`);
+  await ff.wait(`document.querySelector('#glist .gsec .gh')&&!document.getElementById('gmap')&&!document.documentElement.classList.contains('mapv')`, 'the map as a list on a phone');
+  await ff.tap('#glist .gkadd[data-id="me"]');
+  await ff.wait(`document.activeElement?.matches('#gdet input[data-field="title"]')`, 'a quality added in place, the cursor in its title');
+  await sleep(350);
+  await ff.type('#gdet input[data-field="title"]', 'Typed in Firefox');
+  await ff.type('#gdet textarea[data-field="notes"]', '- one');
+  assert(await ff.eval(`document.querySelector('#gdet textarea[data-field="notes"]').value`) === '· one', 'a list in a text box: "- " becomes a dot in Gecko too');
+  await ff.tap('#gdet [data-action="goal-close"]');
+  await ff.wait(`!document.getElementById('gdet')&&document.querySelector('#glist .grow.full span:not(.ms)')?.textContent==='Typed in Firefox'`, 'the row in the list');
+  await sleep(900);
+  await saved();
+  const quality = await ff.eval(`fetch('api/data',{cache:'no-store'}).then(r=>r.json()).then(d=>Object.values(d.goals).find(x=>x.title==='Typed in Firefox'))`);
+  assert(quality && quality.kind === 'item' && quality.parent === 'me' && quality.notes === '· one', 'the row reached the server: ' + JSON.stringify(quality));
+  await ff.shot('firefox-2f-map-list');
+  await ff.tap('.tabs [data-nav="calendar"]');
+  await ff.wait(`location.hash==='#calendar'&&document.querySelector('.mblock .cell.today')`, 'the calendar again');
+  ff.check('the map as a list on a phone');
+
   /* lock, then unlock by drawing the pattern with a finger */
   await ff.eval(`fetch('api/auth/lock',{method:'POST',headers:{'X-LifeOS':'1'}}).then(r=>r.status)`);
   await ff.reload();
@@ -360,13 +380,13 @@ try {
   await ff.wait(`document.querySelector('.mblock .cell.today.rated')`, 'the rated day after unlocking');
   ff.check('lock, wrong pattern, unlock by touch', ['403']);
 
-  for (const view of ['review', 'tasks', 'settings']) {
+  for (const view of ['review', 'tasks', 'map', 'settings']) {
     await ff.eval(`location.hash='#${view}'`);
     await ff.wait(`document.getElementById('app').children.length>0`, view);
   }
   await ff.wait(`[...document.querySelectorAll('.sec h2')].some(h=>h.textContent==='Security')`, 'the Security section');
   await ff.shot('firefox-4-settings');
-  ff.check('review, tasks and settings');
+  ff.check('review, tasks, map and settings');
 
   /* encrypted backup: sealed by Firefox, saved without a question, opened outside the browser */
   await ff.eval(`document.querySelector('.schema details').open=true`);
@@ -382,7 +402,7 @@ try {
   await sleep(300);
   const envelope = JSON.parse(readFileSync(path.join(ff.downloads, backup), 'utf8'));
   const inside = JSON.parse(openBackup(envelope, PASSWORD));
-  assert(Object.keys(inside).length === 11 && Object.values(inside.days).some(d => d.recap === 'Written in Firefox'), 'the backup holds the data');
+  assert(Object.keys(inside).length === 12 && Object.values(inside.days).some(d => d.recap === 'Written in Firefox'), 'the backup holds the data');
   let opened = true;
   try { openBackup(envelope, 'not the password'); } catch (e) { opened = false; }
   assert(!opened, 'a wrong password must not open the backup');
@@ -396,7 +416,7 @@ try {
   await ff.tap('.thead .cbtn');
   await ff.wait(`document.querySelector('.thead.open')&&document.querySelectorAll('#cpanel .ctile').length===6`, 'the compass opens');
   await ff.shot('firefox-5b-compass');
-  for (const view of ['review', 'tasks', 'settings', 'calendar']) {
+  for (const view of ['review', 'tasks', 'map', 'settings', 'calendar']) {
     await ff.eval(`location.hash='#${view}'`);
     await ff.wait(`document.getElementById('app').children.length>0`, view);
   }
@@ -412,6 +432,18 @@ try {
   assert(fit === '', 'one whole month in a wide window: ' + fit);
   await ff.shot('firefox-6-wide-month');
   ff.check('a wide window shows one whole month');
+
+  /* the map in Gecko: drawn as a map in a wide window, all of it in view, and a node opens its card beside it */
+  await ff.eval(`location.hash='#map'`);
+  await ff.wait(`document.documentElement.classList.contains('mapv')&&document.querySelectorAll('#gmap .gn.hub').length===8&&document.querySelectorAll('#gmap .gn.it').length===14`, 'the map in a wide window');
+  await sleep(400);
+  assert(await ff.eval(`(()=>{const b=document.getElementById('gmap').getBoundingClientRect();return Math.round(b.bottom)===innerHeight&&document.documentElement.scrollHeight<=innerHeight&&[...document.querySelectorAll('#gmap .gn .bub')].every(g=>{const r=g.getBoundingClientRect();return r.width>0&&r.left>=b.left&&r.right<=b.right&&r.top>=b.top&&r.bottom<=b.bottom;});})()`), 'the whole map is in view and ends with the window');
+  await ff.tap('#gmap .gn.it[data-n="g_sport_03"]', 'mouse');
+  await ff.wait(`document.querySelector('#gcard input[data-field="title"]')?.value==='Dancing'&&document.querySelector('#gmap .gn.on')?.dataset.n==='g_sport_03'`, 'a node opens its card');
+  await sleep(350);
+  assert(await ff.eval(`(()=>{const c=document.getElementById('gcard').getBoundingClientRect(),n=document.querySelector('#gmap .gn.on .bub').getBoundingClientRect(),b=document.getElementById('gmap').getBoundingClientRect();return (c.left>=n.right||c.right<=n.left)&&c.left>=b.left&&c.right<=b.right&&c.top>=b.top&&c.bottom<=b.bottom;})()`), 'the card floats beside its node, inside the map');
+  await ff.shot('firefox-7-map');
+  ff.check('the map in a wide window');
   console.log('Firefox check passed.');
 } catch (err) {
   failed = true;

@@ -4,9 +4,10 @@
 
 Life OS is a private journal, habit tracker, sport log and task list in one
 page: a calendar where each day has a rating, a focus, habits, sport, people
-and notes, plus weekly and monthly reviews. It runs on a machine you own, such
-as a Raspberry Pi, keeps everything in one SQLite file there, and is reachable
-only from your own devices.
+and notes, plus weekly and monthly reviews and a map of what your to-dos work
+towards. It runs on a machine you own, such as a Raspberry Pi, keeps
+everything in one SQLite file there, and is reachable only from your own
+devices.
 
 - **Yours.** The data never leaves your machine. The running app loads nothing
   from the internet and sends nothing to it.

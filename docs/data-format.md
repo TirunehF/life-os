@@ -10,7 +10,7 @@ from another tool without reading the code. The same format is used by
 
 ## The export file
 
-One JSON object with eleven keys, one per collection. Each collection is an
+One JSON object with twelve keys, one per collection. Each collection is an
 object that maps a document id to a document:
 
 ```json
@@ -25,6 +25,7 @@ object that maps a document id to a document:
   "periods":    {},
   "plan":       {},
   "plan_log":   {},
+  "goals":      {"me": {"id": "me", "kind": "me", "title": "Me", "notes": "..."}},
   "settings":   {"main": {"sportTypes": [], "areas": [], "theme": {}}}
 }
 ```
@@ -71,7 +72,7 @@ node tools/open-backup.mjs life-os-backup-2026-03-09-1830.json export.json
 
 | Rule | Detail |
 |------|--------|
-| Collections | Exactly these eleven names. Anything else is refused. |
+| Collections | Exactly these twelve names. Anything else is refused. |
 | Id characters | `^[A-Za-z0-9_\-.~:@+]+$`, at most 200 characters. No spaces, slashes or non-ASCII letters. |
 | Id and document agree | The key a document is stored under must equal the id derived from the document (next table). |
 | Document | A JSON object. Standard JSON only (no `NaN`, no `Infinity`), UTF-8. |
@@ -287,13 +288,41 @@ that, until its Monday is over. A `move` whose `at` is earlier than the
 `planAt` of its `week` was made before the plan was committed: the app leaves
 it out of the review and out of the days, and an importer should too.
 
+### `goals`: the map
+
+What the to-dos work towards, drawn as a map: me in the middle, an island for
+every area, and on each the items that belong to it. Three kinds of document
+share the collection.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `id` | string | Required. The centre has the id `me`; there is at most one. |
+| `kind` | string | `me`, `area` or `item`. |
+| `title` | string | For `me` the name in the middle, `Me` unless changed. |
+| `parent` | string or `null` | An item: the `id` of the area it hangs on, or `me` for a quality or resolution of your own. An area: the `id` of the area it is a part of, or `null` for an island of its own. Not used on `me`. |
+| `color` | string | Areas only: `#RRGGBB`. An item is drawn in the colour of its area, and a new part starts with the colour of the area it belongs to. |
+| `icon` | string | Areas and items: a symbol name, or `""` to let the app choose one from the title. |
+| `why` | string | Items only: why it matters, one line. |
+| `notes` | text | `me`: who you are. An area: what it is about. An item: its details. |
+| `links` | list of strings | Items only: the `id`s of other items this one connects to, for example the quality a project serves. A connection counts in both directions and is stored on one of the two. |
+| `x`, `y` | number or `null` | Where it was put by hand. For an island, its place on the map with me at `0, 0`; for an item or a part of an area, its place measured from the hub it hangs on. `x` grows to the right, `y` downwards, in pixels at normal zoom. Missing or `null`: the app gives it a place from its `order`. |
+| `order` | integer | Position among its siblings (the items of one hub, the parts of one area, the islands), from 0. |
+| `createdAt` | timestamp | |
+| `updatedAt` | timestamp | |
+
+Without a `me` document the centre is simply called "Me" and has no text. An
+item whose `parent` is missing or is not an area hangs on me. An area must not
+be a part of itself, directly or through its parts. Deleting an area in the
+app deletes its items and its parts with it, and takes its items out of every
+`links` list; an importer that removes documents should do the same.
+
 ### `settings`: one document, `main`
 
 | Field | Type | Meaning |
 |-------|------|---------|
 | `sportTypes` | list of `{name, color, icon}` | The sport types, in display order. |
 | `areas` | list of `{name, color, icon}` | The task areas, in display order. |
-| `theme` | `{bg, surface, ink, accent, font}` | Four `#RRGGBB` colours and the name of one of the offered fonts. |
+| `theme` | `{bg, surface, ink, accent, font, side}` | Four `#RRGGBB` colours, the name of one of the offered fonts, and optionally `side`: the size of the day panel beside the calendar in percent, 76 to 114 (a number, or the same as a string, which is what the app writes). Without it the panel is drawn at 92. |
 
 If `sportTypes` or `areas` is missing or empty, the built-in defaults apply.
 An import that contains `settings.main` replaces the whole settings document,
@@ -367,9 +396,10 @@ view with the main fields as columns:
 | `v_people_log` | `id, date, people, activity, created_at` |
 | `v_tasks` | `id, title, description, status, priority, area, planned_for, done_on, subtasks, subtask_count, created_at` |
 | `v_periods` | `id, kind, start_date, end_date, intentions, worked, didnt, why, change, plan, review, closed_at, updated_at` |
+| `v_goals` | `id, kind, title, parent, color, icon, why, notes, links, x, y, sort_order, created_at, updated_at` |
 | `v_settings` | `id, sport_types, areas, theme` |
 
-Lists and objects (`ranges`, `subtasks`, `intentions`, `theme`) come back as
+Lists and objects (`ranges`, `subtasks`, `intentions`, `links`, `theme`) come back as
 JSON text. For example, the average rating per month:
 
 ```sql

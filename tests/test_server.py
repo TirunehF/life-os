@@ -405,6 +405,20 @@ class Data(ServerCase):
         self.assertEqual(self.c.delete("/api/data/tasks/t_1").status, 200)
         self.assertEqual(data(self.c.get("/api/data"))["tasks"], {})
 
+    def test_the_map_is_one_more_collection(self):
+        me = {"id": "me", "kind": "me", "title": "Me", "notes": "Line one\nLine two", "updatedAt": 1767600000000}
+        area = {"id": "g_1", "kind": "area", "title": "Music", "parent": None, "color": "#B06AD9", "icon": "music_note",
+                "notes": "", "x": 226.1, "y": -104.8, "order": 0}
+        item = {"id": "g_2", "kind": "item", "title": "Jazz piano", "parent": "g_1", "icon": "", "why": "", "notes": "",
+                "links": ["g_3"], "x": None, "y": None, "order": 0}
+        for doc in (me, area, item):
+            self.assertEqual(self.c.put("/api/data/goals/" + doc["id"], doc).status, 200)
+        self.assertEqual(data(self.c.get("/api/data"))["goals"], {"me": me, "g_1": area, "g_2": item})
+        self.assertRefused(self.c.put("/api/data/goals/me", {"id": "g_1", "kind": "me"}), 400, "invalid")      # the centre is keyed like the rest
+        self.assertRefused(self.c.put("/api/data/goals/g_9", {"kind": "area", "title": "no id"}), 400, "invalid")
+        self.assertEqual(self.c.delete("/api/data/goals/g_2").status, 200)
+        self.assertEqual(sorted(data(self.c.get("/api/data"))["goals"]), ["g_1", "me"])
+
     def test_ids_with_every_allowed_character(self):
         key = "A-z_0.9~:@+"
         self.assertEqual(self.c.put("/api/data/tasks/A-z_0.9~%3A%40%2B", {"id": key}).status, 200)
@@ -414,7 +428,7 @@ class Data(ServerCase):
 
     def test_collection_and_id_validation(self):
         bad = [
-            ("/api/data/users/x", {"id": "x"}),                      # not one of the eleven collections
+            ("/api/data/users/x", {"id": "x"}),                      # not one of the twelve collections
             ("/api/data/docs/x", {"id": "x"}),
             ("/api/data/tasks/a%20b", {"id": "a b"}),                # space
             ("/api/data/tasks/a%2Fb", {"id": "a/b"}),                # slash
@@ -499,6 +513,10 @@ class Data(ServerCase):
             "plan_log": {"pg_1": {"id": "pg_1", "planId": "pl_1", "title": "Running", "week": "2026-01-05", "kind": "move",
                                   "from": {"date": "2026-01-06", "part": "e"}, "to": {"date": "2026-01-07", "part": "m"},
                                   "timing": "day", "reason": "Weather", "at": 1767700000000}},
+            "goals": {"g_1": {"id": "g_1", "kind": "area", "title": "Music", "parent": None, "color": "#B06AD9", "icon": "music_note",
+                              "x": 226.1, "y": -104.8, "order": 2},
+                      "g_2": {"id": "g_2", "kind": "item", "title": "Jazz piano", "parent": "g_1", "why": "For the fun of it",
+                              "links": ["g_3"], "order": 0}},
         })
         con = sqlite3.connect(db.db_path(self.config.data_dir))
         self.addCleanup(con.close)
@@ -511,6 +529,9 @@ class Data(ServerCase):
                          [("sport", "Running", "2026-01-05", "2026-01-07", "m", "done", "a_1")])
         self.assertEqual(con.execute("SELECT plan_id, kind, from_date, from_part, to_date, to_part, timing, reason FROM v_plan_log").fetchall(),
                          [("pl_1", "move", "2026-01-06", "e", "2026-01-07", "m", "day", "Weather")])
+        self.assertEqual(con.execute("SELECT id, kind, title, parent, color, x, y, sort_order, why, links FROM v_goals ORDER BY id").fetchall(),
+                         [("g_1", "area", "Music", None, "#B06AD9", 226.1, -104.8, 2, None, None),
+                          ("g_2", "item", "Jazz piano", "g_1", None, None, None, 0, "For the fun of it", '["g_3"]')])
         self.assertEqual(con.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         for view in views:
             con.execute("SELECT * FROM %s" % view).fetchall()

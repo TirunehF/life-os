@@ -28,7 +28,7 @@ function extractApp() {
     return i;
   };
   const a = find('const DAYS=['), b = find('function periodOf(', a);            // date helpers ... periodOf
-  const s0 = find('const SCHEMA={'), s1 = find('};', s0);                        // the eleven collections
+  const s0 = find('const SCHEMA={'), s1 = find('};', s0);                        // the twelve collections
   const single = ['const slug=', 'const ICONS=', 'const DEFAULT_TYPES=', 'const DEFAULT_AREAS=', 'const FONTS=', 'const PRESETS=',
     'const STATUS=', 'const PRIO=', 'function docId('].map(s => lines[find(s)]);
   const names = 'toISO addDays dow weekStart addMonths isoWeek range periodOf slug ICONS DEFAULT_TYPES DEFAULT_AREAS FONTS PRESETS STATUS PRIO SCHEMA docId';
@@ -78,9 +78,9 @@ const fullWeeks = (from, to) => range(from, to).filter(iso => app.dow(iso) === 0
 
 /* ---------- the checks; each takes {today, data, next}, next being the data one day later ---------- */
 
-// 1. All eleven collections; every key is a valid id and the id the app would derive.
+// 1. All twelve collections; every key is a valid id and the id the app would derive.
 function checkCollections({ data }) {
-  assert.equal(COLLS.length, 11);
+  assert.equal(COLLS.length, 12);
   assert.deepEqual(Object.keys(data).sort(), [...COLLS].sort());
   for (const c of COLLS) {
     assert.ok(isObj(data[c]), `${c} is an object of {id: doc}`);
@@ -372,8 +372,36 @@ function checkPlan({ today, data }) {
   }
 }
 
+// 12. The map: me in the middle, areas and their parts, and items that hang on an area or on me.
+function checkMap({ data }) {
+  const g = data.goals, all = rows(data, 'goals'), usable = icon => app.ICONS.includes(icon);
+  const areas = all.filter(x => x.kind === 'area'), items = all.filter(x => x.kind === 'item');
+  assert.ok(g.me && g.me.kind === 'me' && g.me.title.trim(), 'the centre is the row "me"');
+  assert.equal(areas.length + items.length + 1, all.length, 'every other row is an area or an item');
+  for (const a of areas) {
+    assert.ok(a.title.trim() && /^#[0-9A-F]{6}$/i.test(a.color) && usable(a.icon), `${a.id}: an area has a title, a colour and an icon`);
+    assert.ok(a.parent === null || (g[a.parent] && g[a.parent].kind === 'area'), `${a.id}: an island, or a part of an area`);
+    if (a.parent) assert.equal(a.color, g[a.parent].color, `${a.id}: a part takes the colour of its area`);
+    for (let x = a, n = 0; x; x = g[x.parent]) assert.ok(n++ < 10, `${a.id}: no area is a part of itself`);
+  }
+  for (const it of items) {
+    assert.ok(it.title.trim() && typeof it.why === 'string' && typeof it.notes === 'string' && Array.isArray(it.links), `${it.id}: title, why, notes and links`);
+    assert.ok(it.parent === 'me' || (g[it.parent] && g[it.parent].kind === 'area'), `${it.id}: hangs on an area or on me`);
+    assert.ok(it.icon === '' || usable(it.icon), `${it.id}: icon "${it.icon}" is in ICONS`);
+    for (const l of it.links) assert.ok(l !== it.id && g[l] && g[l].kind === 'item', `${it.id}: connects to another item`);
+  }
+  for (const x of areas.concat(items)) {
+    assert.ok(Number.isInteger(x.order) && !('x' in x) && !('y' in x), `${x.id}: placed by its order, not by hand`);
+    assert.ok(!all.some(o => o !== x && o.kind === x.kind && o.parent === x.parent && o.order === x.order), `${x.id}: its order is its own among its siblings`);
+  }
+  assert.ok(areas.filter(a => a.parent === null).length >= 4, 'several islands');
+  assert.ok(areas.some(a => a.parent && g[a.parent].parent), 'an area has a part, and that part one of its own');
+  assert.ok(items.some(i => i.parent === 'me') && items.some(i => i.links.some(l => g[l].parent === 'me')), 'qualities hang on me, and an item connects to one');
+  assert.ok(areas.some(a => !all.some(o => o.parent === a.id)), 'an island is still empty');
+}
+
 const CHECKS = [
-  ['1. eleven collections, keyed by the ids the app derives', checkCollections],
+  ['1. twelve collections, keyed by the ids the app derives', checkCollections],
   ['2. sixty days of journal, nothing logged in the future', checkCoverage],
   ['3. deterministic, and history is stable from one day to the next', checkDeterminism],
   ['4. references and icons resolve', checkReferences],
@@ -383,7 +411,8 @@ const CHECKS = [
   ['8. reviews: past weeks closed, this week open, last month closed', checkPeriods],
   ['9. settings are the defaults; no timestamp after today', checkSettingsAndTime],
   ['10. no emoji', checkNoEmoji],
-  ['11. the plan: items, links, changes and committed weeks', checkPlan]
+  ['11. the plan: items, links, changes and committed weeks', checkPlan],
+  ['12. the map: me, areas and their parts, items and connections', checkMap]
 ];
 
 /* ---------- the tests ---------- */

@@ -561,6 +561,56 @@ async function serverMode(browser) {
   await page.click('[data-action="rv-kind"][data-k="month"]').catch(() => {});
   page.check('calendar, review and tasks views');
 
+  /* the map is saved like everything else: the text about me, an island where it was put, an item on it */
+  const press = async (x, y) => { await page.mouse('mouseMoved', x, y, {buttons: 0}); await page.mouse('mousePressed', x, y); await page.mouse('mouseReleased', x, y); };
+  await page.click('[data-nav="map"]');
+  await page.wait(`location.hash==='#map'&&document.querySelectorAll('#gmap .gn').length===1&&document.querySelector('#gmap .gn.me')`, 'an empty map: me alone');
+  await sleep(300);
+  await page.click('#gmap .gn.me');
+  await page.wait(`document.querySelector('#gcard textarea[data-field="notes"]')`, 'the card of me');
+  await sleep(350);
+  await page.type('#gcard textarea[data-field="notes"]', 'Smoke test about me');
+  await page.click('#gcard [data-action="goal-close"]');
+  await page.wait(`!document.getElementById('gcard')`, 'the card closed');
+  const spot = await page.eval(`(()=>{const b=document.getElementById('gmap').getBoundingClientRect();return {x:b.left+b.width/2+260,y:b.top+b.height/2-120};})()`);
+  await press(spot.x, spot.y);
+  await page.click('#gadd [data-action="map-new"][data-v="area"]');
+  await page.wait(`document.activeElement?.matches('#gcard input[data-field="title"]')`, 'a new island, its name ready');
+  await page.cdp('Input.insertText', {text: 'Smoke area'});
+  await page.press('Enter');
+  await page.wait(`!document.getElementById('gcard')&&document.querySelector('#gmap .gn.hub .gl')?.textContent==='Smoke area'`, 'the island on the map');
+  assert(await page.eval(`(()=>{const r=document.querySelector('#gmap .gn.hub .bub').getBoundingClientRect();return Math.abs(r.left+r.width/2-${spot.x})<3&&Math.abs(r.top+r.height/2-${spot.y})<3;})()`), 'the island sits where the map was pressed');
+  await page.click('#gmap .gn.hub');
+  await page.wait(`document.querySelector('#gcard .gkadd[data-v="item"]')`, 'the card of the island');
+  await sleep(350);                         // a card pops in: nothing in it is pressed before it stands still
+  await page.click('#gcard .gkadd[data-v="item"]');
+  await page.wait(`document.activeElement?.matches('#gcard input[data-field="title"]')&&document.querySelectorAll('#gmap .gn.it').length===1`, 'an item on the island, its title ready');
+  await page.cdp('Input.insertText', {text: 'Smoke item'});
+  await sleep(350);
+  await page.type('#gcard input[data-field="why"]', 'To see it saved');
+  await page.click('#gcard [data-action="goal-close"]');
+  await sleep(900);                         // the typing debounce
+  await page.saved();
+  let goals = Object.values((await page.api('api/data')).body.goals), area = goals.find(g => g.kind === 'area'), item = goals.find(g => g.kind === 'item');
+  assert(goals.length === 3 && goals.some(g => g.id === 'me' && g.kind === 'me' && g.notes === 'Smoke test about me'), 'the text about me reached the server: ' + JSON.stringify(goals));
+  assert(area && area.title === 'Smoke area' && area.parent === null && /^#[0-9A-F]{6}$/i.test(area.color) && area.x > 0 && area.y < 0, 'the island reached the server with its place, to the right of me and above: ' + JSON.stringify(area));
+  assert(item && item.title === 'Smoke item' && item.parent === area.id && item.why === 'To see it saved' && Array.isArray(item.links), 'the item reached the server: ' + JSON.stringify(item));
+  await page.reload();
+  await page.ready();
+  await page.wait(`location.hash==='#map'&&document.querySelector('#gmap .gn.hub .gl')?.textContent==='Smoke area'&&document.querySelector('#gmap .gn.it.full text:not(.gi)')?.textContent==='Smoke item'`, 'the map after a reload');
+  await page.shot('server-2d-map');
+  await page.click('#gmap .gn.hub');
+  await page.wait(`document.querySelector('#gcard [data-action="goal-del"]')`, 'the card of the island again');
+  await sleep(350);
+  await page.click('#gcard [data-action="goal-del"]');
+  await page.wait(`/the 1 thing in it/.test(document.querySelector('#gcard [data-action="goal-del"]')?.textContent||'')`, 'deleting an island says what goes with it and asks once more');
+  await page.click('#gcard [data-action="goal-del"]');
+  await page.wait(`!document.getElementById('gcard')&&document.querySelectorAll('#gmap .gn').length===1`, 'the island and its item gone');
+  await page.saved();
+  goals = Object.values((await page.api('api/data')).body.goals);
+  assert(goals.length === 1 && goals[0].id === 'me', 'the island and its item deleted on the server: ' + JSON.stringify(goals));
+  page.check('the map: saved, loaded again, deleted');
+
   /* export downloads a real file; importing it back goes through the server in one request */
   await page.click('#gear');
   await page.wait(`[...document.querySelectorAll('.sec h2')].some(h=>h.textContent==='Security')`, 'the Security section');
@@ -568,12 +618,22 @@ async function serverMode(browser) {
   await page.shot('server-3-settings-security');
   const hint = await page.eval(`document.querySelector('.schema .hint').textContent`);
   assert(/on your own server/.test(hint), 'storage hint describes server mode: ' + hint);
+  const side = async (percent, zoom) => {
+    await page.eval(`(()=>{const r=document.querySelector('input[data-theme="side"]');r.value='${percent}';r.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await page.wait(`getComputedStyle(document.documentElement).getPropertyValue('--side-z').trim()==='${zoom}'`, 'the day panel at ' + percent + ' percent');
+    await sleep(700);
+    await page.saved();
+    assert(Number((await page.api('api/data')).body.settings.main.theme.side) === percent, 'the size of the day panel is saved with the theme');
+  };
+  assert(await page.eval(`document.querySelector('input[data-theme="side"]').value`) === '92', 'the day panel starts a little smaller than drawn');
+  await side(100, '1');
+  await side(92, '0.92');
   await page.click('.schema details > summary');
   await page.click('[data-action="export-all"]');
   const file = await nextDownload();
   const exported = JSON.parse(readFileSync(file, 'utf8'));
   assert(/^life-os-\d{4}-\d\d-\d\d\.json$/.test(path.basename(file)), 'export file name: ' + path.basename(file));
-  assert(Object.keys(exported).length === 11 && exported.days[today].rating === 4, 'export holds the eleven collections');
+  assert(Object.keys(exported).length === 12 && exported.days[today].rating === 4, 'export holds the twelve collections');
   const {result} = await page.cdp('Runtime.evaluate', {expression: `document.querySelector('input[data-import="__all"]')`});
   const before = page.requests.length;
   await page.cdp('DOM.setFileInputFiles', {files: [file], objectId: result.objectId});
@@ -684,17 +744,23 @@ async function serverMode(browser) {
 
   /* lock when leaving the app; unlocking brings the data back */
   await page.relock(0);
+  await page.click('[data-nav="map"]');
+  await page.click('#gmap .gn.me');
+  await page.wait(`document.querySelector('#gcard textarea[data-field="notes"]')?.value==='Smoke test about me'`, 'the map, the card of me open on it');
   await page.visibility('hidden');
   await page.gate('.pgrid[data-pat="unlock"]');
   await page.visibility('visible');
   await page.shot('server-4-locked');
   assert(await page.eval(`document.getElementById('app').innerHTML===''&&document.getElementById('sheet').innerHTML===''`), 'no data is left in the page while locked');
+  assert(!(await page.eval(`document.documentElement.outerHTML`)).includes('Smoke test about me'), 'nothing of the map is left in the page while locked');
   assert(!(await page.eval(`document.body.innerText`)).includes('Smoke test recap'), 'no journal text is visible while locked');
   assert(!(await page.eval(`document.documentElement.outerHTML`)).includes('A draft that is not added'), 'nothing typed is left in the page while locked');
   await page.wait(`fetch('api/auth/state').then(r=>r.json()).then(s=>s.locked===true)`, 'the server to report the session as locked');
   await page.draw('#gate .pgrid', PATTERN);
   await page.ready();
-  await page.wait(`location.hash==='#settings'&&document.querySelector('[data-change="sec-relock"]').value==='0'`, 'settings after unlocking');
+  await page.wait(`location.hash==='#map'&&document.querySelector('#gmap .gn.me')&&!document.getElementById('gcard')`, 'the map after unlocking; the card that was open went with the data');
+  await page.click('#gear');
+  await page.wait(`location.hash==='#settings'&&document.querySelector('[data-change="sec-relock"]')?.value==='0'`, 'settings after unlocking');
   await page.click('[data-nav="calendar"]');
   await page.wait(`document.querySelector('.side .pin input')?.value===''`, 'the draft was dropped when the device locked');
   await page.press('Escape');
@@ -941,7 +1007,7 @@ async function demoMode(browser) {
   await page.wait(`!document.querySelector('.trk.open')&&!document.querySelector('.tdet')`, 'a click outside folds the open to-do back up');
   await page.click('[data-action="task-view"][data-v="status"]');
   await page.click('.kcard');
-  await page.wait(`document.querySelector('.kcard.open + .tdet.card')&&!document.querySelector('#sheet .sheet')`, 'a card opens in place in its column');
+  await page.wait(`document.querySelector('.kcard.open + .tdet.card')&&document.querySelector('.kcard.open > [data-action="task-del"] svg')&&!document.querySelector('.tdet.card [data-action="task-del"]')&&!document.querySelector('#sheet .sheet')`, 'a card opens in place in its column, the bin faint beside its title');
   await page.shot('demo-4b-tasks-columns');
   await page.click('.kadd[data-k="status:waiting"]');
   await sleep(150);                         // another to-do was open: nothing drawn after the press may take the cursor away
@@ -964,6 +1030,85 @@ async function demoMode(browser) {
   assert(/Nothing is saved/.test(await page.eval(`document.querySelector('.schema .hint').textContent`)), 'storage hint describes the demo');
   page.check('review, tasks and settings views');
 
+  /* the map: me in the middle and an island for every area. A node opens its card beside it, the empty map takes
+     something new where it is pressed, a node stays where it is dragged, and the same rows read as a list */
+  await page.click('[data-nav="map"]');
+  await page.wait(`location.hash==='#map'&&document.documentElement.classList.contains('mapv')&&document.querySelectorAll('#gmap .gn.me').length===1&&document.querySelectorAll('#gmap .gn.hub').length===8&&document.querySelectorAll('#gmap .gn.it').length===14&&document.querySelectorAll('#gmap .gx').length===2`, 'the map: me, six islands with two parts inside them, fourteen items and two connections');
+  await sleep(300);
+  assert(await page.eval(`(()=>{const b=document.getElementById('gmap').getBoundingClientRect();return Math.round(b.bottom)===innerHeight&&b.left===0&&Math.round(b.right)===document.documentElement.clientWidth&&document.documentElement.scrollHeight<=innerHeight&&!document.querySelector('.banner.demo')&&[...document.querySelectorAll('#gmap .gn .bub')].every(g=>{const r=g.getBoundingClientRect();return r.left>=b.left&&r.right<=b.right&&r.top>=b.top&&r.bottom<=b.bottom;});})()`), 'the map takes the whole window under the bar, and all of it is in view');
+  assert(await page.eval(`(()=>{const r=n=>document.querySelector('#gmap .gn[data-n="'+n+'"] .bub circle').getBoundingClientRect().width;return r('me')>r('g_music')&&r('g_music')>r('g_piano')&&r('g_piano')>r('g_repertoire')&&r('g_repertoire')>r('g_piano_01');})()`), 'the deeper an area sits, the smaller its hub');
+  await page.shot('demo-4c-map');
+  await page.click('#gmap .gn.it[data-n="g_engineering_03"]');
+  await page.wait(`document.querySelector('#gcard input[data-field="title"]')?.value==='Jazz piano trainer app'&&document.querySelector('#gcard .glinks .chip.on')?.textContent==='Finish what I start'&&document.querySelector('#gmap .gn.on')?.dataset.n==='g_engineering_03'`, 'an item opens its card, with what it connects to');
+  await sleep(350);
+  assert(await page.eval(`(()=>{const c=document.getElementById('gcard').getBoundingClientRect(),n=document.querySelector('#gmap .gn.on .bub').getBoundingClientRect(),b=document.getElementById('gmap').getBoundingClientRect();return (c.left>=n.right||c.right<=n.left)&&c.left>=b.left&&c.right<=b.right&&c.top>=b.top&&c.bottom<=b.bottom;})()`), 'the card floats beside its node, inside the map');
+  await page.shot('demo-4d-map-card');
+  await page.press('Escape');
+  await page.wait(`!document.getElementById('gcard')&&!document.querySelector('#gmap .gn.on')`, 'Escape closes the card');
+  const corner = await page.eval(`(()=>{const b=document.getElementById('gmap').getBoundingClientRect();return {x:b.left+40,y:b.top+40};})()`);
+  const press = async (x, y) => { await page.mouse('mouseMoved', x, y, {buttons: 0}); await page.mouse('mousePressed', x, y); await page.mouse('mouseReleased', x, y); };
+  await press(corner.x, corner.y);
+  await page.wait(`document.getElementById('gpin')&&document.querySelector('#gadd .gto [data-action="map-new"][data-v="item"]')&&document.querySelector('#gadd .gto.new [data-action="map-new"][data-v="area"]')&&document.querySelector('#gmap .gn.aim')`, 'a press on the empty map offers an item for the hubs nearby, or a new island, there');
+  await page.shot('demo-4e-map-add');
+  await page.click('#gadd [data-action="map-new"][data-v="area"]');
+  await page.wait(`document.activeElement?.matches('#gcard input[data-field="title"]')&&document.querySelectorAll('#gmap .gn.hub').length===9&&!document.getElementById('gadd')`, 'a new island with its name ready to type');
+  await page.press('Escape');
+  await page.wait(`!document.getElementById('gcard')&&document.querySelectorAll('#gmap .gn.hub').length===8`, 'closed without a word, it is no island');
+  await press(corner.x, corner.y);
+  await page.click('#gadd [data-action="map-new"][data-v="area"]');
+  await page.wait(`document.activeElement?.matches('#gcard input[data-field="title"]')`, 'the new island again');
+  await page.cdp('Input.insertText', {text: 'Smoke island'});
+  await page.press('Enter');
+  await page.wait(`!document.getElementById('gcard')&&[...document.querySelectorAll('#gmap .gn.hub.d0 .gl')].filter(t=>t.textContent==='Smoke island').length===1`, 'Enter closes the card and the island keeps its name');
+  const hub = await page.eval(`(()=>{const g=[...document.querySelectorAll('#gmap .gn.hub')].find(x=>x.querySelector('.gl').textContent==='Smoke island'),r=g.querySelector('.bub').getBoundingClientRect();return {id:g.dataset.n,x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+  assert(Math.abs(hub.x - corner.x) < 3 && Math.abs(hub.y - corner.y) < 3, 'the island sits where the map was pressed: ' + JSON.stringify([hub, corner]));
+  await page.mouse('mouseMoved', hub.x, hub.y, {buttons: 0});
+  await page.mouse('mousePressed', hub.x, hub.y);
+  for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', hub.x + 15 * i, hub.y + 10 * i);
+  await page.mouse('mouseReleased', hub.x + 90, hub.y + 60);
+  await sleep(150);
+  const moved = await page.eval(`(()=>{const r=document.querySelector('#gmap .gn[data-n="${hub.id}"] .bub').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,card:!!document.getElementById('gcard'),add:!!document.getElementById('gadd')};})()`);
+  assert(Math.abs(moved.x - hub.x - 90) < 3 && Math.abs(moved.y - hub.y - 60) < 3 && !moved.card && !moved.add, 'a dragged island stays where it is let go, and the drag opens nothing: ' + JSON.stringify(moved));
+  await page.click('#gmap .gn.me');
+  await page.type('#gcard textarea[data-field="notes"]', '-');
+  await page.cdp('Input.insertText', {text: ' '});
+  await page.cdp('Input.insertText', {text: 'calm'});
+  await page.press('Enter');
+  await page.cdp('Input.insertText', {text: 'curious'});
+  await page.press('Enter');
+  await page.press('Enter');
+  assert(await page.eval(`document.querySelector('#gcard textarea[data-field="notes"]').value`) === '· calm\n· curious\n', 'a text box keeps a list: "- " starts it, Enter carries it on, Enter on an empty line ends it');
+  await page.click('#gcard [data-action="goal-close"]');
+  await page.click('.gtools [data-action="map-mode"][data-v="list"]');
+  await page.wait(`!document.documentElement.classList.contains('mapv')&&!document.getElementById('gmap')&&document.querySelectorAll('#glist .gsec').length===8&&document.querySelectorAll('#glist .gblk.sub').length===2&&document.querySelectorAll('#glist .grow').length===14&&document.querySelector('.banner.demo')`, 'the same rows as a list: a card for me and one per island, the parts of an area set in under it');
+  assert(await page.eval(`document.querySelector('#glist .gsec .gabout')?.textContent.trim()==='· calm\\n· curious'`), 'what was written about me shows under it');
+  await page.click('#glist .grow[data-id="g_sport_03"]');
+  await page.wait(`document.querySelector('#gdet input[data-field="title"]')?.value==='Dancing'&&!document.querySelector('#glist .grow[data-id="g_sport_03"]')&&document.querySelectorAll('#glist .grow').length===13&&!document.querySelector('#sheet .sheet')`, 'a row opens in place');
+  await page.shot('demo-4f-map-list');
+  await page.click('h1');
+  await page.wait(`!document.getElementById('gdet')&&document.querySelectorAll('#glist .grow').length===14`, 'a press outside folds it back up');
+  await page.click('#glist .gkadd[data-v="item"][data-id="g_languages"]');
+  await page.wait(`document.activeElement?.matches('#gdet input[data-field="title"]')`, 'an item added in place, its title ready');
+  await page.cdp('Input.insertText', {text: 'Smoke item'});
+  await page.press('Enter');
+  await page.wait(`!document.getElementById('gdet')&&document.querySelector('#glist .gblk [data-id="g_languages"]').closest('.gblk').querySelector('.grow span:not(.ms)')?.textContent==='Smoke item'`, 'the item under its area');
+  await page.click('[data-action="map-mode"][data-v="map"]');
+  await page.wait(`document.querySelectorAll('#gmap .gn.it').length===15&&document.querySelectorAll('#gmap .gn.hub').length===9`, 'the map again, with what was added in the list');
+  await page.click('[data-nav="calendar"]');
+  await page.wait(`!document.documentElement.classList.contains('mapv')&&document.querySelector('.side .editor')`, 'the calendar again, at its own width');
+  page.check('the map: nodes, cards, adding, dragging, and the list');
+
+  /* sport and people: a press outside the open box closes an empty one and saves what was typed into it */
+  await page.click('.side .ebox[data-at$=":people"] .ebh');
+  await page.wait(`document.activeElement?.matches('.side input[data-enter="ent-who"]')`, 'the people box open, the cursor in it');
+  await page.click('.brand');
+  await page.wait(`!document.querySelector('.side input[data-enter="ent-who"]')`, 'an empty box closes when something else is pressed');
+  await page.click('.side .ebox[data-at$=":people"] .ebh');
+  await page.type('.side input[data-enter="ent-who"]', 'Outside friend');
+  await page.click('.brand');
+  await page.wait(`!document.querySelector('.side input[data-enter="ent-who"]')&&[...document.querySelectorAll('.side input[data-scope="ppl"][data-field="people"]')].some(i=>i.value==='Outside friend')`, 'a name that was typed is saved as a row when something else is pressed');
+  page.check('a press outside an open sport or people box');
+
   /* changes work but are not saved */
   await page.click('[data-nav="tasks"]');
   await page.click('[data-action="task-view"][data-v="list"]');
@@ -977,7 +1122,7 @@ async function demoMode(browser) {
   await page.click('.schema details > summary');
   await page.click('[data-action="export-all"]');
   const exported = JSON.parse(readFileSync(await nextDownload(), 'utf8'));
-  assert(Object.keys(exported).length === 11 && Object.values(exported.tasks).some(t => t.title === 'A change that is not kept'), 'export works in the demo');
+  assert(Object.keys(exported).length === 12 && Object.values(exported.tasks).some(t => t.title === 'A change that is not kept'), 'export works in the demo');
   await page.click('[data-action="backup-open"]');
   await page.type('#sheet [data-sk="pw"]', 'any password works here');
   await page.click('[data-action="backup-go"]');

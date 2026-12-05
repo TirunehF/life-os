@@ -2,7 +2,7 @@
  * Life OS demo data
  *
  * LifeOSDemo.build(today, defaults) returns a complete, made-up dataset in the app's
- * export shape: {collection: {id: doc}} for all eleven collections.
+ * export shape: {collection: {id: doc}} for all twelve collections.
  *
  *   today     'YYYY-MM-DD', the app's own idea of today
  *   defaults  {sportTypes, areas, theme}; copied into settings.main as they are
@@ -454,12 +454,30 @@
   // meetings that were arranged ahead; a training partner is part of the session, not a plan of its own
   const ARRANGED = new Set(MEET[0].concat(MEET[1]).map(x => x[1]).concat(['Band rehearsal']));
 
+  /* ---------- the map: me in the middle, areas around it, items on their areas ----------
+     MAP_ME is [id, title, why, icon]. MAP is [id, title, colour, icon, [items], [parts]]; an item is a title or [title, why, connects to]; a part of an area is
+     [id, title, icon, [items], [parts]] and takes the colour of its area. Two areas are still empty, the way a map
+     starts. What hangs on me are examples to write over. */
+  const MAP_ME = [
+    ['q_finish', 'Finish what I start', 'Example. Write your own.', 'emoji_events'],
+    ['q_curious', 'Stay curious', '', 'psychology'],
+    ['q_present', 'Be present with people', '', 'groups'],
+  ];
+  const MAP = [
+    ['g_engineering', 'Engineering', '#5B8DEF', 'code', ['SLAM programming', 'MagicMirror', ['Jazz piano trainer app', '', 'q_finish']]],
+    ['g_sport', 'Sport and body', '#45A882', 'fitness_center', ['Calisthenics', 'Bouldering', ['Dancing', '', 'q_present'], 'Stretching', 'Running']],
+    ['g_music', 'Music', '#B06AD9', 'music_note', [], [['g_piano', 'Piano', 'piano', ['Jazz piano'], [['g_repertoire', 'Repertoire', 'menu_book', ['Pieces to learn'], []]]]]],
+    ['g_languages', 'Languages', '#E0A72C', 'language', []],
+    ['g_life', 'Life', '#E07B54', 'cottage', ['Moving out']],
+    ['g_travels', 'Travels and experiences', '#3FA7C4', 'travel_explore', []],
+  ];
+
   /* ---------- putting it together ---------- */
   function build(today, defaults){
     if (!/^\d{4}-\d\d-\d\d$/.test(today)) throw new Error('LifeOSDemo.build: today must be YYYY-MM-DD');
     const cfg = JSON.parse(JSON.stringify(defaults || {}));
     const T = dayNo(today), first = T - 59, mon = monday(T);
-    const data = {days: {}, habits: {}, habit_log: {}, sports: {}, activities: {}, people_log: {}, tasks: {}, periods: {}, plan: {}, plan_log: {}, settings: {main: cfg}};
+    const data = {days: {}, habits: {}, habit_log: {}, sports: {}, activities: {}, people_log: {}, tasks: {}, periods: {}, plan: {}, plan_log: {}, goals: {}, settings: {main: cfg}};
     const longAgo = days => monthFirst(T - days);               // a month start well before the window
 
     // names and colours come from the defaults; ours are only preferences among them
@@ -582,6 +600,19 @@
     nxt.row('pl_' + nxt.key + '_f1', 'sport', idle, null, null);
     data.periods[cur.id].planBase = cur.base;
     data.periods[cur.id].planAt = cur.stamp;
+    // the map was drawn up once, well before the window, and does not move with it
+    const born = longAgo(90), stamp = k => at(born, 21, k);
+    data.goals.me = {id: 'me', kind: 'me', title: 'Me', notes: '', createdAt: stamp(0), updatedAt: stamp(0)};
+    MAP_ME.forEach((q, i) => { data.goals[q[0]] = {id: q[0], kind: 'item', title: q[1], parent: 'me', icon: q[3], why: q[2] || '', notes: '', links: [], order: i, createdAt: stamp(1 + i), updatedAt: stamp(1 + i)}; });
+    let tick = 5;
+    const plant = (a, up, colour, order) => {                   // a is [id, title, icon, items, parts]
+      const s = stamp(tick++);
+      data.goals[a[0]] = {id: a[0], kind: 'area', title: a[1], parent: up, color: colour, icon: a[2], notes: '', order: order, createdAt: s, updatedAt: s};
+      a[3].forEach((it, j) => { const t = Array.isArray(it) ? it : [it], id = a[0] + '_' + pad(j + 1), z = stamp(tick++);
+        data.goals[id] = {id: id, kind: 'item', title: t[0], parent: a[0], icon: '', why: t[1] || '', notes: '', links: t[2] ? [t[2]] : [], order: j, createdAt: z, updatedAt: z}; });
+      (a[4] || []).forEach((part, j) => plant(part, a[0], colour, j));
+    };
+    MAP.forEach((a, i) => plant([a[0], a[1], a[3], a[4], a[5]], null, a[2], i));
     return data;
   }
 

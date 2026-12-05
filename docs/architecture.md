@@ -43,6 +43,17 @@ freeze does not count (`planCounts()`). A day shows an item as "moved away"
 only when the item left on that day or later; one that was re-planned ahead
 of its day is in the review's list of changes and nowhere else.
 
+**The map.** What the to-dos work towards is one more collection, `goals`,
+with three kinds of row: `me` in the middle, areas, and the items that hang
+on an area or on me. An area may be a part of another area. The Map view
+draws the rows as a map (`mapLayout()` gives every node a place, `mapInner()`
+draws them as one SVG that is moved and zoomed as a whole) or as a list
+(`mapListHTML()`); a phone gets the list. A node stays where it is dragged: an
+island keeps its place on the map, everything else its place from the hub it
+hangs on, so a hub takes its own along, and a node let go on another hub
+belongs to that hub from then on. The card of a node floats beside it and
+saves as it is typed, like a to-do. `docs/data-format.md` has the fields.
+
 **The day.** Every window shows a day in the same order: its focus, the
 plan, then the day's own log in the order it is filled in (rating, habits,
 recap, highlight, lowlight, drifts, memory), and sport and people last.
