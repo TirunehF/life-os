@@ -128,6 +128,8 @@ class Page {
       const url = p.request.url;
       this.requests.push(p.request.method + ' ' + url);
       if (!url.startsWith(this.origin + '/') && !/^(data|blob|about):/.test(url)) this.outside.push(url);
+    } else if (method === 'Input.dragIntercepted') {
+      if (this.onDrag) this.onDrag(p.data);
     } else if (method === 'Network.loadingFailed' && !p.canceled) {
       this.problems.push('request failed: ' + p.errorText + ' ' + (p.blockedReason || ''));
     }
@@ -176,6 +178,36 @@ class Page {
     await this.mouse('mouseMoved', p.x, p.y, {buttons: 0});
     await this.mouse('mousePressed', p.x, p.y);
     await this.mouse('mouseReleased', p.x, p.y);
+  }
+
+  /* A real drag with the mouse: press at `from`, pull until the browser starts the drag, carry it over the points
+     given, and let go at the last one. `during` is evaluated in the page while the item is still held; its value is
+     returned. `shot` names a screenshot of that moment. */
+  async drag(from, points, during, shot) {
+    // headless Chrome reports no mouse (hover: none), and for such a device the style sheet lets nothing be dragged
+    await this.eval(`(()=>{const s=document.createElement('style');s.id='smoke-mouse';s.textContent='[draggable="true"]{-webkit-user-drag:element!important}';document.head.appendChild(s);})()`);
+    await this.cdp('Input.setInterceptDrags', {enabled: true});
+    const started = new Promise((resolve, reject) => { this.onDrag = resolve; setTimeout(() => reject(new Error('the drag did not start')), 5000); });
+    await this.mouse('mouseMoved', from.x, from.y, {buttons: 0});
+    await this.mouse('mousePressed', from.x, from.y);
+    for (let i = 1; i <= 4; i++) await this.mouse('mouseMoved', from.x + 4 * i, from.y + i);
+    const data = await started;
+    this.onDrag = null;
+    await this.cdp('Input.dispatchDragEvent', {type: 'dragEnter', x: points[0].x, y: points[0].y, data});
+    for (const p of points) {
+      await this.cdp('Input.dispatchDragEvent', {type: 'dragOver', x: p.x, y: p.y, data});
+      await sleep(180);                     // the others move aside before the next place is worked out
+    }
+    const seen = during ? await this.eval(during) : undefined;
+    if (shot) await this.shot(shot);
+    const last = points[points.length - 1];
+    // a mouse that rests keeps reporting where it is; what has moved under it in the meantime must accept it too
+    await this.cdp('Input.dispatchDragEvent', {type: 'dragOver', x: last.x, y: last.y, data});
+    await this.cdp('Input.dispatchDragEvent', {type: 'drop', x: last.x, y: last.y, data});
+    await this.mouse('mouseReleased', last.x, last.y);
+    await this.cdp('Input.setInterceptDrags', {enabled: false});
+    await this.eval(`document.getElementById('smoke-mouse')?.remove()`);
+    return seen;
   }
 
   async type(selector, text) {
@@ -416,6 +448,65 @@ async function serverMode(browser) {
   await page.wait(`document.querySelectorAll('.side .pband[data-drop$=":a"] .pchip[draggable]').length===2`, 'the two items in the afternoon');
   await page.press('Escape');
   await page.wait(`!document.querySelector('.side .pin')`, 'Escape closes the new item');
+
+  /* an item that is dragged takes its place among the others while it is held: they make room, and it lands where
+     it was shown, also behind the last one */
+  const aft = `.side .pband[data-drop="slot:${today}:a"]`;
+  const order = `[...document.querySelectorAll('${aft} .pchip[draggable] .ptt')].map(e=>e.textContent).join(' | ')`;
+  const chipAt = (title, edge) => page.eval(`(()=>{const c=[...document.querySelectorAll('${aft} .pchip[draggable]')].find(c=>c.querySelector('.ptt').textContent===${JSON.stringify(title)}),r=c.getBoundingClientRect(),t=c.querySelector('.ptt').getBoundingClientRect();return {x:${edge === 'grip' ? 't.left+t.width/2' : edge === 'left' ? 'r.left+5' : 'r.right-5'},y:r.top+r.height/2};})()`);
+  assert(await page.eval(order) === 'Running | Dinner out', 'the afternoon as it was planned: ' + await page.eval(order));
+  let held = await page.drag(await chipAt('Running', 'grip'), [await chipAt('Dinner out', 'right')], `({order:${order},held:document.querySelector('${aft} .pchip.drg .ptt')?.textContent,first:Math.round(document.querySelector('${aft} .pchip[draggable]').getBoundingClientRect().left-document.querySelector('${aft} .pc').getBoundingClientRect().left)})`, 'server-2e-drag-held');
+  assert(held.order === 'Dinner out | Running' && held.held === 'Running' && held.first === 0, 'while it is held, the item shows behind the other one, which has moved up to make room: ' + JSON.stringify(held));
+  await page.wait(`${order}==='Dinner out | Running'&&!document.querySelector('.pchip.drg')`, 'let go behind the last item, it stays there');
+  await page.saved();
+  let placed = Object.values((await page.api('api/data')).body.plan).filter(r => r.date === today && r.part === 'a').sort((a, b) => a.order - b.order).map(r => r.title);
+  assert(placed.join(' | ') === 'Dinner out | Running', 'the order reached the server: ' + placed.join(' | '));
+  held = await page.drag(await chipAt('Running', 'grip'), [await chipAt('Dinner out', 'left')], order);
+  assert(held === 'Running | Dinner out', 'held over the front half of the first item, it shows before it: ' + held);
+  await page.wait(`${order}==='Running | Dinner out'&&!document.querySelector('.pchip.drg')`, 'and lands there');
+  await page.saved();
+  assert(!(await page.eval(`document.getElementById('why').classList.contains('show')`)), 'a new order within a part of the day asks nothing');
+  /* a fixed time comes before the order: an item without one is never shown ahead of it, wherever it is held */
+  const dinnerRow = Object.values((await page.api('api/data')).body.plan).find(r => r.title === 'Dinner out');
+  const elsewhere = async doc => {
+    assert(await page.eval(`fetch('api/data/plan/${dinnerRow.id}',{method:'PUT',headers:{'X-LifeOS':'1','Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(doc)})}).then(r=>r.status)`) === 200, 'the item changed on the server');
+    await page.visibility('hidden');
+    await page.visibility('visible');
+  };
+  await elsewhere({...dinnerRow, time: '19:00'});
+  await page.wait(`document.querySelector('${aft} .pchip small')?.textContent==='19:00'&&${order}==='Dinner out | Running'`, 'the item with a time comes first');
+  held = await page.drag(await chipAt('Running', 'grip'), [await chipAt('Dinner out', 'left')], order);
+  assert(held === 'Dinner out | Running', 'held in front of an item with a fixed time, it still shows behind it: ' + held);
+  await page.wait(`${order}==='Dinner out | Running'&&!document.querySelector('.pchip.drg')`, 'and that is where it lands');
+  await page.saved();
+  await elsewhere(dinnerRow);
+  await page.wait(`!document.querySelector('${aft} .pchip small')&&${order}==='Running | Dinner out'`, 'without the time, the order as it was');
+  /* into another part of the day, between the items that are there or behind them; let go beside the part, it lands
+     where it was last shown */
+  const mor = `.side .pband[data-drop="slot:${today}:m"]`;
+  const names = band => page.eval(`[...document.querySelectorAll('${band} .pchip[draggable] .ptt')].map(e=>e.textContent).join(' | ')`);
+  const inBand = (band, edge) => page.eval(`(()=>{const b=document.querySelector('${band}').getBoundingClientRect(),c=document.querySelector('${band} .pc').getBoundingClientRect();return ${edge === 'start' ? '{x:c.left+3,y:c.top+14}' : edge === 'end' ? '{x:c.right-60,y:c.top+14}' : '{x:b.left+b.width/2,y:b.bottom+3}'};})()`);
+  assert(await names(mor) === '', 'nothing in the morning yet');
+  await page.drag(await chipAt('Dinner out', 'grip'), [await inBand(mor, 'end')]);
+  await page.wait(`!document.querySelector('.pchip.drg')`, 'the item let go');
+  assert(await names(mor) === 'Dinner out' && await page.eval(order) === 'Running', 'an empty part of the day takes the item: ' + await names(mor));
+  held = await page.drag(await chipAt('Running', 'grip'), [await inBand(mor, 'start')], `[...document.querySelectorAll('${mor} .pchip[draggable] .ptt')].map(e=>e.textContent).join(' | ')`);
+  assert(held === 'Running | Dinner out', 'held at the start of another part, it shows in front of what is there: ' + held);
+  await page.wait(`!document.querySelector('.pchip.drg')`, 'the item let go');
+  assert(await names(mor) === 'Running | Dinner out' && await page.eval(order) === '', 'and lands there: ' + await names(mor));
+  const back = async title => {
+    const from = await page.eval(`(()=>{const t=[...document.querySelectorAll('${mor} .pchip[draggable] .ptt')].find(e=>e.textContent===${JSON.stringify(title)}).getBoundingClientRect();return {x:t.left+t.width/2,y:t.top+t.height/2};})()`);
+    await page.drag(from, [await inBand(aft, 'end'), await inBand(aft, 'beside')]);
+    await page.wait(`!document.querySelector('.pchip.drg')`, 'the item let go');
+  };
+  await back('Running');
+  assert(await names(mor) === 'Dinner out' && await page.eval(order) === 'Running', 'let go just beside the part it was shown in, the item lands in it: ' + await page.eval(order));
+  await back('Dinner out');
+  assert(await names(mor) === '' && await page.eval(order) === 'Running | Dinner out', 'the afternoon as it was: ' + await page.eval(order));
+  await page.saved();
+  placed = Object.values((await page.api('api/data')).body.plan).filter(r => r.date === today && r.part === 'a').sort((a, b) => a.order - b.order).map(r => r.title);
+  assert(placed.join(' | ') === 'Running | Dinner out' && !(await page.eval(`document.getElementById('why').classList.contains('show')`)), 'the server has the same order, and moving within a day asks nothing: ' + placed.join(' | '));
+  page.check('a dragged item makes the others move aside and lands where it is shown');
   assert(await drag('.side .pband[data-drop$=":a"] .pchip[draggable]', `.side .pband[data-drop="slot:${today}:e"]`), 'drag onto the evening');
   await page.wait(`document.querySelector('.side .pband[data-drop$=":e"] .pchip')&&!document.getElementById('why').classList.contains('show')`, 'the session in the evening, with no question asked');
   await page.click('.side .pband[data-drop$=":e"] .pchip .pst');
@@ -431,8 +522,8 @@ async function serverMode(browser) {
   assert(planned.length === 3 && run.title === 'Running' && run.date === today && run.part === 'e' && run.status === 'done', 'the session is planned, placed and done on the server');
   assert(Object.keys(data.activities).length === 1 && data.activities[run.link].sport === 'Running' && data.activities[run.link].date === today, 'ticking it wrote the sport session it links to');
   assert(dinner.date === tomorrow && dinner.status === 'planned', 'the other item moved to tomorrow');
-  const place = logged.find(l => l.kind === 'place'), move = logged.find(l => l.kind === 'move');
-  assert(logged.length === 2 && place.planId === run.id && place.reason === '' && place.to.part === 'e', 'placing was logged without a reason');
+  const places = logged.filter(l => l.kind === 'place'), place = places.find(l => l.to.part === 'e'), move = logged.find(l => l.kind === 'move');
+  assert(logged.length === 6 && places.length === 5 && places.every(l => l.reason === '') && place.planId === run.id, 'placing was logged without a reason: the session into the evening, and the two items dragged into the morning and back');
   assert(move.planId === dinner.id && move.reason === 'Weather' && move.timing === 'day' && move.from.date === today && move.to.date === tomorrow, 'moving was logged with its reason');
   const week = Object.values(data.periods).find(p => p.kind === 'week' && p.start <= today && p.end >= today);
   assert(week && Number.isFinite(week.planAt) && Array.isArray(week.planBase), 'the week has a committed plan');
@@ -462,7 +553,33 @@ async function serverMode(browser) {
   await page.press('Enter');
   await page.press('Escape');
   await page.wait(`document.querySelector('.ptray .pchip[draggable]')&&!document.querySelector('.ptray .pin')`, 'an item for sometime next week');
-  assert(await drag('.ptray .pchip[draggable]', slot(1, 'm')), 'drag onto Tuesday morning');
+  /* in the week the items of a part of a day stand one above the other: one that is dragged there shows above or
+     below the others, they make room, and it lands where it was shown */
+  await page.click(`.ptray .pplus[data-at="w:${nextMon}"]`);
+  await page.type('.ptray .pin input', 'Plan more');
+  await page.press('Enter');
+  await page.press('Escape');
+  await page.wait(`document.querySelectorAll('.ptray .pchip[draggable]').length===2&&!document.querySelector('.ptray .pin')`, 'a second item for sometime next week');
+  await page.eval(`document.querySelector('.ptray').scrollIntoView({block:'center'})`);
+  const chipIn = (root, title, fy = 0.5) => page.eval(`(()=>{const c=[...document.querySelectorAll(${JSON.stringify(root + ' .pchip[draggable]')})].find(c=>c.querySelector('.ptt').textContent===${JSON.stringify(title)}),r=c.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height*${fy}};})()`);
+  const cell = sel => page.eval(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,seen:r.top>=0&&r.bottom<=innerHeight};})()`);
+  const tue = `[...document.querySelectorAll(${JSON.stringify(slot(1, 'm') + ' .pchip[draggable] .ptt')})].map(e=>e.textContent).join(' | ')`;
+  const let_go = () => page.wait(`!document.querySelector('.pchip.drg')`, 'the item let go');
+  assert((await cell(slot(1, 'm'))).seen && (await cell('.ptray')).seen, 'Tuesday and the tray are both on the screen');
+  await page.drag(await chipIn('.ptray', 'Plan ahead'), [await cell(slot(1, 'm'))]);
+  await let_go();
+  assert(await page.eval(tue) === 'Plan ahead' && await page.eval(`document.querySelectorAll('.ptray .pchip[draggable]').length`) === 1, 'dragged from the tray, placed on Tuesday morning: ' + await page.eval(tue));
+  let stacked = await page.drag(await chipIn('.ptray', 'Plan more'), [await chipIn(slot(1, 'm'), 'Plan ahead', 0.2)], `({order:${tue},small:document.querySelector(${JSON.stringify(slot(1, 'm') + ' .pchip.drg')})?.classList.contains('sm')})`, 'server-2f-drag-held-week');
+  assert(stacked.order === 'Plan more | Plan ahead' && stacked.small === true, 'held over the upper half of an item in the week, it shows above it, at the size of the week: ' + JSON.stringify(stacked));
+  await let_go();
+  assert(await page.eval(tue) === 'Plan more | Plan ahead', 'and lands above it: ' + await page.eval(tue));
+  stacked = await page.drag(await chipIn(slot(1, 'm'), 'Plan more'), [await chipIn(slot(1, 'm'), 'Plan ahead', 0.8)], tue);
+  assert(stacked === 'Plan ahead | Plan more', 'held over the lower half, it shows below: ' + stacked);
+  await let_go();
+  assert(await page.eval(tue) === 'Plan ahead | Plan more', 'and lands below: ' + await page.eval(tue));
+  await page.drag(await chipIn(slot(1, 'm'), 'Plan more'), [await cell('.ptray')]);
+  await let_go();
+  assert(await page.eval(tue) === 'Plan ahead' && await page.eval(`document.querySelector('.ptray .pchip[draggable] .ptt')?.textContent`) === 'Plan more', 'dragged back to the tray, it is for sometime that week again');
   await page.wait(`document.querySelector(${JSON.stringify(slot(1, 'm') + ' .pchip')})`, 'placed on Tuesday');
   assert(await drag(slot(1, 'm') + ' .pchip[draggable]', slot(3, 'a')), 'drag on to Thursday afternoon');
   await page.wait(`document.querySelector(${JSON.stringify(slot(3, 'a') + ' .pchip')})`, 'shifted to Thursday');

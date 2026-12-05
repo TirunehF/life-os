@@ -43,6 +43,12 @@ freeze does not count (`planCounts()`). A day shows an item as "moved away"
 only when the item left on that day or later; one that was re-planned ahead
 of its day is in the review's list of changes and nowhere else.
 
+An item that is dragged over a part of a day takes its place there while it
+is still held, and the others make room (`dgPlace()`), so it is let go
+where it is shown and never on top of another item. `planPut()` then stores
+that place as the `order` of the items of that part. An item with a fixed
+time keeps its place by the clock, and the place shown allows for that.
+
 **The map.** What the to-dos work towards is one more collection, `goals`,
 with three kinds of row: `me` in the middle, areas, and the items that hang
 on an area or on me. An area may be a part of another area. The Map view

@@ -444,6 +444,25 @@ try {
   assert(await ff.eval(`(()=>{const c=document.getElementById('gcard').getBoundingClientRect(),n=document.querySelector('#gmap .gn.on .bub').getBoundingClientRect(),b=document.getElementById('gmap').getBoundingClientRect();return (c.left>=n.right||c.right<=n.left)&&c.left>=b.left&&c.right<=b.right&&c.top>=b.top&&c.bottom<=b.bottom;})()`), 'the card floats beside its node, inside the map');
   await ff.shot('firefox-7-map');
   ff.check('the map in a wide window');
+
+  /* dragging in Gecko: an item that is held takes its place among the others, which make room, and it lands where it
+     is shown, also behind the last one */
+  await ff.eval(`location.hash='#calendar'`);
+  await ff.wait(`document.querySelector('.side .pband[data-drop$=":e"] .pl')`, 'the day beside the calendar');
+  await ff.tap('.side .pband[data-drop$=":e"] .pl', 'mouse');
+  await ff.tap('.side .pin [data-action="plan-kind-pick"][data-v="event"]', 'mouse');
+  await ff.type('.side .pin input', 'Gecko one');
+  await ff.type('.side .pin input', 'Gecko two');
+  const mine = `[...document.querySelectorAll('.side .pband[data-drop$=":e"] .pchip[draggable] .ptt')].map(e=>e.textContent).filter(t=>t.startsWith('Gecko')).join(' | ')`;
+  await ff.wait(`${mine}==='Gecko one | Gecko two'`, 'two items in the evening');
+  const pull = (title, onto, edge) => ff.eval(`(()=>{const band=document.querySelector('.side .pband[data-drop$=":e"]'),chip=t=>[...band.querySelectorAll('.pchip[draggable]')].find(c=>c.querySelector('.ptt').textContent===t),a=chip(${JSON.stringify(title)}),b=chip(${JSON.stringify(onto)}),r=b.getBoundingClientRect(),o={bubbles:true,cancelable:true,dataTransfer:new DataTransfer(),clientX:${edge === 'front' ? 'r.left+4' : 'r.right-4'},clientY:r.top+r.height/2};a.dispatchEvent(new DragEvent('dragstart',o));const over=new DragEvent('dragover',o);b.dispatchEvent(over);const held=${mine};(document.elementFromPoint(o.clientX,o.clientY)||b).dispatchEvent(new DragEvent('drop',o));return held+(over.defaultPrevented?'':' (not accepted)');})()`);
+  let shown = await pull('Gecko two', 'Gecko one', 'front');
+  assert(shown === 'Gecko two | Gecko one', 'held over the front of the other item, it shows before it: ' + shown);
+  await ff.wait(`${mine}==='Gecko two | Gecko one'&&!document.querySelector('.pchip.drg')`, 'and lands there');
+  shown = await pull('Gecko two', 'Gecko one', 'back');
+  assert(shown === 'Gecko one | Gecko two', 'held over the back of the last item, it shows behind it: ' + shown);
+  await ff.wait(`${mine}==='Gecko one | Gecko two'&&!document.querySelector('.pchip.drg')`, 'and lands behind it');
+  ff.check('a dragged item takes its place among the others');
   console.log('Firefox check passed.');
 } catch (err) {
   failed = true;

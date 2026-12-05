@@ -763,7 +763,7 @@ main{overflow-x:clip}
 .pchip.skipped .ms,.pchip.ghost .ms{color:var(--muted)}
 .pchip.ghost{background:none;border-style:dashed;color:var(--muted)}
 .pchip.fix{padding-left:8px}
-.pchip.over{outline-offset:1px}
+.pchip.drg{opacity:.45;border-style:dashed;background:none}
 .pchip.rout{border-color:transparent;background:none;color:var(--ink-2)}
 .pchip.rout .ms{color:var(--muted)}
 .pchip.rout.done{color:var(--muted)}
@@ -1376,7 +1376,7 @@ function applyTheme(th,preview){const t=Object.assign({},PRESETS[0],th||{});cons
    'demo' builds example data in memory and saves nothing. If the server can't be reached the page says so;
    it never falls back to demo data. */
 const MODE=window.LIFEOS_MODE==='server'||window.LIFEOS_MODE==='demo'?window.LIFEOS_MODE:'none';
-function dropData(){COLLS.forEach(c=>{S.data[c]={};});S.sheet=null;S.sheetStack=[];S.rvCtx=null;S.recentDone={};S.newSport=null;S.drag=null;S.hover=null;S.focus=null;S.pc=null;S.why=null;S.drafts={};S.quick=null;S.quickPop=null;S.fabPop=false;S.compass=false;S.mapL=null;S.map.card=null;S.map.add=null;S.map.drag=null;}
+function dropData(){COLLS.forEach(c=>{S.data[c]={};});S.sheet=null;S.sheetStack=[];S.rvCtx=null;S.recentDone={};S.newSport=null;S.drag=null;S.hover=null;S.focus=null;S.pc=null;S.why=null;S.drafts={};S.quick=null;S.quickPop=null;S.fabPop=false;S.compass=false;S.mapL=null;S.map.card=null;S.map.add=null;S.map.drag=null;S.dg=null;}
 const Store={
   mode:MODE,chains:new Map(),pending:new Map(),timers:new Map(),touched:null,leaving:false,busy:false,
   init(){if(this.mode==='demo')this.loadDemo();else if(this.mode==='server')Auth.boot();else{S.status='error';render(true);}},
@@ -1515,7 +1515,8 @@ function planToggle(id,ctx){const v=planIdx().by.get(id);if(!v)return;if(v.st===
 function planSkip(id){const r0=planReal(id);if(!r0||planView(r0).st!=='planned')return;planSave(r0,{status:'skipped'});const t=planTask(r0);if(t&&t.plannedFor)patchTask(t.id,{plannedFor:null});if(r0.kind==='routine')return;askWhy(planNote(r0,'skip',{date:r0.date||null,part:r0.part||null},null));}
 function planRestore(id){const r0=S.data.plan[id];if(!r0||r0.status!=='skipped')return;planSave(r0,{status:'planned'});const t=planTask(r0);if(t&&r0.date&&!tdone(t))patchTask(t.id,{plannedFor:r0.date});if(r0.kind!=='routine')planNote(r0,'restore',null,{date:r0.date||null,part:r0.part||null});}
 function planRemove(id){const r0=S.data.plan[id];if(!r0){if(String(id).indexOf('t:')===0)patchTask(id.slice(2),{plannedFor:null});return;}const t=planTask(r0);if(t&&!tdone(t)&&t.plannedFor)patchTask(t.id,{plannedFor:null});Store.del('plan',id);}
-function planBefore(id,target){const b=planIdx().by.get(target);if(!b||!b.date||id===target)return;const a0=planIdx().by.get(id);if(!a0)return;if(a0.date!==b.date||(a0.part||null)!==(b.part||null)){planMove(id,b.date,b.part||null);}const a=planIdx().by.get(id)||[...planIdx().by.values()].find(x=>a0.ref&&x.ref===a0.ref);if(!a||a.date!==b.date)return;const list=planDay(b.date).filter(x=>(x.part||null)===(b.part||null)&&x.id!==a.id);const k=list.findIndex(x=>x.id===b.id);list.splice(k<0?list.length:k,0,a);list.forEach((x,i)=>{const r=planReal(x.id);if(r&&r.order!==i+1)planSave(r,{order:i+1});});}
+/* an item put into a part of a day takes its place there: before the item named, or last */
+function planPut(id,date,part,before){part=part||null;const a0=planIdx().by.get(id);if(!a0||!date||id===before)return;if(a0.date!==date||(a0.part||null)!==part)planMove(id,date,part);const a=planIdx().by.get(id)||[...planIdx().by.values()].find(x=>a0.ref&&x.ref===a0.ref);if(!a||a.date!==date||(a.part||null)!==part)return;const list=planDay(date).filter(x=>(x.part||null)===part&&x.id!==a.id);const k=before?list.findIndex(x=>x.id===before):-1;list.splice(k<0?list.length:k,0,a);list.forEach((x,i)=>{const r=planReal(x.id);if(r&&r.order!==i+1)planSave(r,{order:i+1});});}
 function planUnlink(id){planRows().forEach(r=>{if(r.link===id)planSave(r,{status:'planned',link:null});});}
 function setTaskDay(id,date){const t=S.data.tasks[id];if(!t)return;date=date||null;const row=planRows().find(x=>x.kind==='task'&&x.ref===id);if(!date){if(row)Store.del('plan',row.id);if(t.plannedFor)patchTask(id,{plannedFor:null});return;}if(row)planMove(row.id,date,row.date===date?row.part:null);else if(t.plannedFor&&t.plannedFor!==date)planMove('t:'+id,date,null);else if(!t.plannedFor)patchTask(id,{plannedFor:date});}
 function planRoutines(iso){const have=new Set(planDay(iso).map(x=>x.title.toLowerCase()));const n=new Map();planRows().forEach(x=>{if(x.kind==='routine'&&x.title)n.set(x.title,(n.get(x.title)||0)+1);});return [...n.keys()].filter(k=>!have.has(k.toLowerCase())).sort((a,b)=>n.get(b)-n.get(a)||a.localeCompare(b)).slice(0,6);}
@@ -2487,11 +2488,33 @@ function rowEnd(r,dx){const go=r.classList.contains('swp-go')&&Math.abs(dx)>=76,
 document.body.addEventListener('touchend',touchDone);document.body.addEventListener('touchcancel',touchDone);
 
 /* drag & drop */
-document.body.addEventListener('dragstart',e=>{const el=e.target.closest&&e.target.closest('[data-drag]');if(!el||S.readOnly){return;}S.drag=el.dataset.drag;hideHover();e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',S.drag);}catch(x){}});
-document.body.addEventListener('dragover',e=>{if(!S.drag)return;const z=e.target.closest&&e.target.closest('[data-drop]');if(!z)return;const kind=S.drag.split(':')[0],zone=z.dataset.drop.split(':')[0];const ok=(zone==='day'&&(kind==='task'||kind==='act'||kind==='ppl'||kind==='plan'))||((zone==='slot'||zone==='float'||zone==='before')&&kind==='plan')||(zone==='habit'&&kind==='habit')||(zone==='type'&&kind==='sport')||(zone==='area'&&kind==='area')||(zone==='tdate'&&kind==='task')||(zone==='status'&&kind==='task')||(zone==='prio'&&kind==='task');if(!ok)return;e.preventDefault();z.classList.add('over');});
+/* a planned item that is dragged shows where it will land. Over a part of a day it takes its place there and the others
+   make room for it, so nothing is let go on top of something else and it lands where it is shown; a fixed time still
+   comes before the order, and the place shown allows for that. Over a day of the calendar or the week's tray it waits
+   where it came from, and the outline says where it goes. */
+const dgSlot=el=>el?el.closest('[data-drop^="slot:"]'):null;
+const dgBox=z=>z.matches('.wb')?z.lastElementChild:z.querySelector('.pc,.ptc');
+const dgIs=c=>c.matches('.pchip[data-drop^="before:"]');
+const dgHomed=g=>g.el.parentNode===g.parent&&g.el.nextElementSibling===g.next;
+function dgMove(parent,ref,sm){const g=S.dg,el=g.el;if(el.parentNode===parent&&el.nextElementSibling===ref)return;const all=noMotion()?[]:[...document.querySelectorAll('.pchip')].filter(c=>c!==el),was=all.map(c=>c.getBoundingClientRect());parent.insertBefore(el,ref);el.classList.toggle('sm',sm);g.at=Date.now();
+  const now=all.map(c=>c.getBoundingClientRect()),mv=all.filter((c,i)=>{const dx=was[i].left-now[i].left,dy=was[i].top-now[i].top,z=c.currentCSSZoom||1;if(!dx&&!dy)return false;c.style.transition='none';c.style.transform='translate('+dx/z+'px,'+dy/z+'px)';return true;});if(!mv.length)return;void el.offsetWidth;mv.forEach(c=>{c.style.transition='transform .13s ease-out';c.style.transform='';});}
+function dgStill(){document.querySelectorAll('.pchip').forEach(c=>{if(c.style.transition){c.style.transition='none';c.style.transform='';}});}
+function dgPlace(slot,e){const g=S.dg,el=g.el,box=dgBox(slot),chips=[...box.children].filter(c=>c!==el&&dgIs(c)),col=getComputedStyle(box).flexDirection==='column',x=e.clientX,y=e.clientY,key=id=>String((planIdx().by.get(id)||{}).time||'99'),mine=key(g.id),skip=n=>n===el?n.nextElementSibling:n;
+  let k=chips.findIndex(c=>{const r=c.getBoundingClientRect();return col?y<r.top+r.height/2:y<r.top||(y<=r.bottom&&x<r.left+r.width/2);});if(k<0)k=chips.length;
+  const pos=chips.filter((c,i)=>{const t=key(c.dataset.drop.slice(7));return t<mine||(t===mine&&i<k);}).length;
+  dgMove(box,pos<chips.length?chips[pos]:skip(chips.length?chips[chips.length-1].nextElementSibling:box.firstElementChild),slot.matches('.wb'));}
+function dgOver(e){const g=S.dg,z=e.target.closest&&e.target.closest('[data-drop]'),slot=dgSlot(z);
+  if(slot){e.preventDefault();if(Date.now()-g.at>130)dgPlace(slot,e);return true;}
+  if(z){dgMove(g.parent,g.next,g.sm);return false;}
+  if(dgSlot(g.el)&&!dgHomed(g))e.preventDefault();return true;}
+document.body.addEventListener('dragstart',e=>{const el=e.target.closest&&e.target.closest('[data-drag]');if(!el||S.readOnly){return;}S.drag=el.dataset.drag;hideHover();e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',S.drag);}catch(x){}
+  if(S.drag.indexOf('plan:')===0){const g=S.dg={el:el,id:S.drag.slice(5),parent:el.parentNode,next:el.nextElementSibling,sm:el.classList.contains('sm'),at:0};requestAnimationFrame(()=>{if(S.dg===g)el.classList.add('drg');});}});
+document.body.addEventListener('dragover',e=>{if(!S.drag||(S.dg&&dgOver(e)))return;const z=e.target.closest&&e.target.closest('[data-drop]');if(!z)return;const kind=S.drag.split(':')[0],zone=z.dataset.drop.split(':')[0];const ok=(zone==='day'&&(kind==='task'||kind==='act'||kind==='ppl'||kind==='plan'))||(zone==='float'&&kind==='plan')||(zone==='habit'&&kind==='habit')||(zone==='type'&&kind==='sport')||(zone==='area'&&kind==='area')||(zone==='tdate'&&kind==='task')||(zone==='status'&&kind==='task')||(zone==='prio'&&kind==='task');if(!ok)return;e.preventDefault();z.classList.add('over');});
 document.body.addEventListener('dragleave',e=>{const z=e.target.closest&&e.target.closest('[data-drop]');if(z)z.classList.remove('over');});
-document.body.addEventListener('drop',e=>{const z=e.target.closest&&e.target.closest('[data-drop]');if(!z||!S.drag)return;e.preventDefault();const d=S.drag;S.drag=null;const i=d.indexOf(':');const kind=d.slice(0,i),id=d.slice(i+1);const j=z.dataset.drop.indexOf(':');const zone=z.dataset.drop.slice(0,j),zv=z.dataset.drop.slice(j+1);document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));
-  if(kind==='plan'){const v=planIdx().by.get(id);if(v){if(zone==='slot'){const k=zv.lastIndexOf(':');planMove(id,zv.slice(0,k),zv.slice(k+1)||null);}else if(zone==='day')planMove(id,zv,v.date===zv?v.part:null);else if(zone==='float')planMove(id,null,null,zv);else if(zone==='before')planBefore(id,zv);}}
+document.body.addEventListener('drop',e=>{const z=e.target.closest&&e.target.closest('[data-drop]'),g=S.dg;if((!z&&!g)||!S.drag)return;e.preventDefault();const d=S.drag;const i=d.indexOf(':');const kind=d.slice(0,i),id=d.slice(i+1);document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));
+  if(g&&(!z||dgSlot(z))){dgStill();if(z)dgPlace(dgSlot(z),e);const slot=dgSlot(g.el);if(slot&&!dgHomed(g)){const zv=slot.dataset.drop.slice(5),k=zv.lastIndexOf(':');let nx=g.el.nextElementSibling;while(nx&&!dgIs(nx))nx=nx.nextElementSibling;planPut(id,zv.slice(0,k),zv.slice(k+1)||null,nx?nx.dataset.drop.slice(7):null);}S.drag=null;S.dg=null;render(true);return;}
+  S.drag=null;S.dg=null;const j=z.dataset.drop.indexOf(':');const zone=z.dataset.drop.slice(0,j),zv=z.dataset.drop.slice(j+1);
+  if(kind==='plan'){const v=planIdx().by.get(id);if(v){if(zone==='day')planMove(id,zv,v.date===zv?v.part:null);else if(zone==='float')planMove(id,null,null,zv);}}
   else if(zone==='day'){if(kind==='task')setTaskDay(id,zv);else if(kind==='act')patchAct(id,{date:zv});else if(kind==='ppl')patchPeople(id,{date:zv});toast('Moved to '+fmtMid(zv));}
   else if(zone==='tdate'&&kind==='task'){setTaskDay(id,zv||null);}
   else if(zone==='status'&&kind==='task'){setTaskStatus(id,zv,null);}
@@ -2500,7 +2523,7 @@ document.body.addEventListener('drop',e=>{const z=e.target.closest&&e.target.clo
   else if(zone==='type'&&kind==='sport'){const s=S.data.sports[id];if(s&&s.type!==zv)Store.put('sports',id,Object.assign({},s,{type:zv}));}
   else if(zone==='area'&&kind==='area'){const list=reorder(areas(),id,zv,x=>x.name);if(list)setSettings({areas:list});}
   render(true);});
-document.body.addEventListener('dragend',()=>{S.drag=null;document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));});
+document.body.addEventListener('dragend',()=>{const g=S.dg;S.drag=null;S.dg=null;document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));if(!g)return;dgStill();g.parent.insertBefore(g.el,g.next&&g.next.parentNode===g.parent?g.next:null);g.el.classList.remove('drg');g.el.classList.toggle('sm',g.sm);});
 document.body.addEventListener('scroll',e=>{if(e.target&&(e.target.id==='calscroll'||e.target.id==='weekscroll'))onCalScroll(e);},true);
 
 /* press and hold, by touch only: the date opens Settings, the add button offers its other kinds, a habit, a
